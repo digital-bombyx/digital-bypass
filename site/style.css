@@ -98,11 +98,14 @@
   --glow: oklch(65% 0.2 258 / 0.45);
   --ok: #4ade80;
   --bad: #ff5a52;
-  --stamp: #ff4b45;
+  --stamp: oklch(56% 0.17 25);
+  --stamp-ok: oklch(64% 0.12 150);
   --bar: #dfe6f1;
 
   --radius: 14px;
-  --wrap: 74rem;
+  --wrap: 100rem;
+  /* поля по бокам: на телефоне 1rem, на широком экране до 4rem */
+  --gutter: clamp(1rem, 4vw, 4rem);
 
   --font: "Onest", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --serif: "Literata", Georgia, "Times New Roman", serif;
@@ -251,11 +254,8 @@ code {
 }
 
 .wrap {
-  width: min(100% - 2rem, var(--wrap));
+  width: min(100% - 2 * var(--gutter), var(--wrap));
   margin-inline: auto;
-}
-.narrow {
-  width: min(100% - 2rem, 50rem);
 }
 
 .i,
@@ -666,19 +666,19 @@ h1 {
   position: absolute;
   z-index: 2;
   top: 1.4rem;
-  right: -0.6rem;
-  padding: 0.35rem 0.8rem;
-  border: 3px solid var(--stamp);
-  border-radius: 6px;
+  right: -0.4rem;
+  padding: 0.4rem 0.9rem;
+  border: 2px solid var(--stamp);
+  border-radius: 2px;
   outline: 1px solid var(--stamp);
-  outline-offset: 2px;
+  outline-offset: 3px;
+  background: oklch(14% 0.02 25 / 0.55);
   color: var(--stamp);
-  font: 800 1rem var(--mono);
-  letter-spacing: 0.18em;
+  font: 700 0.92rem var(--mono);
+  letter-spacing: 0.24em;
   text-transform: uppercase;
-  rotate: 9deg;
-  opacity: 0.88;
-  mix-blend-mode: screen;
+  rotate: 4deg;
+  opacity: 0.92;
   @media (prefers-reduced-motion: no-preference) {
     animation: stamp 0.45s cubic-bezier(0.2, 1.6, 0.4, 1) 1.5s backwards;
   }
@@ -1016,7 +1016,8 @@ h2 {
 .files {
   counter-reset: file;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  /* 8 дел: 4, 2 или 1 в ряд — ряды всегда полные */
+  grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
   gap: 2.2rem 1rem;
   margin: 3.4rem 0 0;
   padding: 0;
@@ -1233,31 +1234,17 @@ h2 {
 /* ======================================================================
    04 · Снимки
    ====================================================================== */
-.video {
-  margin: 2.4rem 0 0;
-  video {
-    width: 100%;
-    border-radius: var(--radius);
-    border: 1px solid var(--line-2);
-    background: #000;
-    box-shadow: 0 36px 90px -40px oklch(50% 0.2 258 / 0.55);
-  }
-  figcaption {
-    margin-block-start: 0.7rem;
-    font: 0.78rem var(--mono);
-    letter-spacing: 0.04em;
-    color: var(--faint);
-  }
-}
 .gallery {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
   gap: 1.2rem 1rem;
-  margin: 2rem 0 0;
+  margin: 2.4rem 0 0;
   padding: 0;
   list-style: none;
 }
 .shot {
+  position: relative;
+  isolation: isolate;
   display: block;
   padding: 0.5rem 0.5rem 0.6rem;
   border-radius: 8px;
@@ -1265,10 +1252,24 @@ h2 {
   background: var(--panel);
   color: var(--faint);
   text-decoration: none;
+  overflow: clip;
   transition:
     border-color 0.2s,
     color 0.2s,
     rotate 0.25s;
+  /* зелёные кольца из угла, как защитная сетка на сертификате */
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background:
+      repeating-radial-gradient(circle at 105% 115%, transparent 0 8px, oklch(72% 0.15 150 / 0.2) 8px 9px),
+      repeating-radial-gradient(circle at 80% 140%, transparent 0 13px, oklch(72% 0.15 150 / 0.12) 13px 14px);
+    mask-image: radial-gradient(80% 70% at 100% 100%, #000, transparent);
+    opacity: 0.8;
+    transition: opacity 0.25s;
+  }
   img {
     width: 100%;
     aspect-ratio: 1375 / 950;
@@ -1284,72 +1285,14 @@ h2 {
   }
   &:hover {
     color: var(--text);
-    border-color: #34446a;
+    border-color: oklch(60% 0.14 150 / 0.45);
+    &::before {
+      opacity: 1;
+    }
     @media (prefers-reduced-motion: no-preference) {
       rotate: -1deg;
     }
   }
-}
-
-/* ======================================================================
-   Прозрачность
-   ====================================================================== */
-.trust {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
-  gap: 1rem;
-  margin: 2.6rem 0 0;
-  padding: 0;
-  list-style: none;
-  li {
-    position: relative;
-    isolation: isolate;
-    padding: 1.5rem;
-    border-radius: var(--radius);
-    border: 1px solid var(--line);
-    background: var(--bg-2);
-    overflow: clip;
-    transition: border-color 0.25s;
-    /* кольца, как защитная сетка на сертификате */
-    &::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: -1;
-      background:
-        repeating-radial-gradient(circle at 105% 115%, transparent 0 8px, oklch(72% 0.15 150 / 0.2) 8px 9px),
-        repeating-radial-gradient(circle at 80% 140%, transparent 0 13px, oklch(72% 0.15 150 / 0.12) 13px 14px);
-      mask-image: radial-gradient(75% 90% at 100% 100%, #000, transparent);
-      opacity: 0.8;
-      transition: opacity 0.25s;
-    }
-    &:hover {
-      border-color: oklch(60% 0.14 150 / 0.4);
-      &::before {
-        opacity: 1;
-      }
-    }
-  }
-  h3 {
-    font-size: 1.08rem;
-    margin-block: 0.9rem 0.45rem;
-  }
-  p {
-    color: var(--muted);
-    font-size: 0.94rem;
-  }
-}
-.ok-stamp {
-  display: inline-block;
-  padding: 0.12rem 0.5rem;
-  border: 2px solid var(--ok);
-  border-radius: 4px;
-  font: 800 0.7rem var(--mono);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--ok);
-  rotate: -4deg;
-  opacity: 0.85;
 }
 
 /* ======================================================================
@@ -1434,6 +1377,11 @@ h2 {
   border-top: 1px dashed var(--line);
   text-transform: none;
   letter-spacing: 0.04em;
+  align-items: center;
+  font-size: 0.78rem;
+  a {
+    color: var(--accent-2);
+  }
   .sign {
     padding-inline: 0.6rem 2rem;
     border-bottom: 1px solid var(--faint);
@@ -1461,7 +1409,7 @@ h2 {
     display: none;
   }
   &::after {
-    content: "[ рассекретить ]";
+    content: "[ показать ответ ]";
     grid-column: 3;
     grid-row: 1;
     font: 0.72rem var(--mono);
@@ -1506,6 +1454,7 @@ h2 {
   grid-column: 2;
   grid-row: 3;
   height: 1.5rem;
+  max-width: 48rem;
   margin-block-start: 0.35rem;
   background:
     linear-gradient(var(--bar), var(--bar)) 0 0 / var(--w1) 0.55rem no-repeat,
@@ -1528,6 +1477,7 @@ h2 {
   }
   p {
     margin-block-start: 0.3rem;
+    max-width: 72ch; /* блок во всю ширину, а строки ответа — читаемой длины */
     color: var(--muted);
   }
 }
@@ -1618,7 +1568,7 @@ h2 {
 }
 .fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
   gap: 0 2rem;
   margin: 0;
   div {
@@ -1699,11 +1649,12 @@ h2 {
 .stamp-final {
   top: 1rem;
   right: 1.2rem;
-  border-color: var(--ok);
-  outline-color: var(--ok);
-  color: var(--ok);
-  font-size: 0.82rem;
-  rotate: -8deg;
+  border-color: var(--stamp-ok);
+  outline-color: var(--stamp-ok);
+  background: oklch(14% 0.02 150 / 0.55);
+  color: var(--stamp-ok);
+  font-size: 0.78rem;
+  rotate: -4deg;
   animation: none;
   @media (prefers-reduced-motion: no-preference) {
     @supports ((animation-timeline: view()) and (animation-range: entry)) {
@@ -1745,11 +1696,6 @@ h2 {
   justify-content: space-between;
   align-items: center;
   gap: 0.5rem 1.5rem;
-}
-.end {
-  font: 0.75rem var(--mono);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
 }
 
 /* ======================================================================
@@ -1828,7 +1774,7 @@ h2 {
    ====================================================================== */
 :lang(en) {
   .faq summary::after {
-    content: "[ declassify ]";
+    content: "[ show answer ]";
   }
   .faq details[open] summary::after {
     content: "[ hide ]";
@@ -1838,5 +1784,16 @@ h2 {
   }
   .closing-body::after {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Cdefs%3E%3Cpath id='c' d='M100 100 m-74 0 a74 74 0 1 1 148 0 a74 74 0 1 1 -148 0'/%3E%3C/defs%3E%3Cg fill='none' stroke='%237aa2ff' stroke-opacity='.16'%3E%3Ccircle cx='100' cy='100' r='94' stroke-width='2'/%3E%3Ccircle cx='100' cy='100' r='88'/%3E%3Ccircle cx='100' cy='100' r='58'/%3E%3C/g%3E%3Ctext font-family='monospace' font-size='15' letter-spacing='4' fill='%237aa2ff' fill-opacity='.18'%3E%3CtextPath href='%23c'%3EACCESS GRANTED %C2%B7 DIGITAL-BYPASS %C2%B7 ACCESS GRANTED %C2%B7%3C/textPath%3E%3C/text%3E%3Ctext x='100' y='112' text-anchor='middle' font-family='monospace' font-size='30' font-weight='700' fill='%237aa2ff' fill-opacity='.18'%3E%E2%98%85%3C/text%3E%3C/svg%3E");
+  }
+}
+
+/* Колонки для сеток из 8 элементов (дела, снимки). */
+.files,
+.gallery {
+  @media (width >= 36rem) {
+    --cols: 2;
+  }
+  @media (width >= 64rem) {
+    --cols: 4;
   }
 }
