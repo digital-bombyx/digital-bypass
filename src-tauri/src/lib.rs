@@ -319,6 +319,7 @@ struct Overview {
     mode: String,
     autostart: bool,
     close_to_tray: bool,
+    fallback_notify: bool,
     test_timeout: u32,
     test_parallel: usize,
     testing: bool,
@@ -351,6 +352,7 @@ fn overview_of(state: &AppState) -> Overview {
         mode: s.mode,
         autostart: autostart::is_enabled(),
         close_to_tray: s.close_to_tray,
+        fallback_notify: s.fallback_notify,
         test_timeout: s.test_timeout,
         test_parallel: s.test_parallel,
         testing: state.testing.load(Ordering::SeqCst),
@@ -1813,6 +1815,83 @@ fn set_close_to_tray(state: State<AppState>, enabled: bool) {
 }
 
 #[tauri::command(async)]
+fn set_fallback_notify(state: State<AppState>, enabled: bool) {
+    state.update(|s| s.fallback_notify = enabled);
+}
+
+/// Папка «Загрузки» пользователя (иначе — рабочий стол, иначе — временная).
+fn downloads_dir() -> PathBuf {
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    for sub in ["Downloads", "Desktop"] {
+        if let Some(d) = home.as_ref().map(|h| h.join(sub)).filter(|d| d.is_dir()) {
+            return d;
+        }
+    }
+    std::env::temp_dir()
+}
+
+/// Сохранить настройки в «Загрузки» и показать файл в проводнике. Возвращает путь.
+#[tauri::command(async)]
+fn settings_export(state: State<AppState>, secrets: bool) -> R<String> {
+    let v = settings::export(&state.settings.lock().unwrap(), secrets);
+    let date = chrono_date();
+    let name = if secrets { format!("digital-bypass-settings-{date}-with-secrets.json") } else { format!("digital-bypass-settings-{date}.json") };
+    let path = downloads_dir().join(name);
+    std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())?;
+    let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", path.display())).spawn();
+    Ok(path.display().to_string())
+}
+
+/// Сегодняшняя дата `ГГГГ-ММ-ДД` (UTC) без лишних зависимостей.
+fn chrono_date() -> String {
+    let days = util::now_secs() / 86_400;
+    // Гражданский календарь из числа дней (алгоритм Howard Hinnant).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Загрузить настройки из файла экспорта и сразу применить: работающие
+/// прокси, Xray, Tor и Telegram перезапускаются с новыми настройками.
+#[tauri::command(async)]
+fn settings_import(app: AppHandle, state: State<AppState>, text: String) -> R<()> {
+    let cur = state.settings.lock().unwrap().clone();
+    let new = settings::import(&text, &cur)?;
+    *state.settings.lock().unwrap() = new.clone();
+    save_settings(&app);
+    let mut errs = Vec::new();
+    if state.proxy.lock().unwrap().is_some() {
+        errs.extend(state.proxy_start(new.proxy.clone()).err());
+    }
+    if state.xray.lock().unwrap().is_some() {
+        errs.extend(state.xray_start(new.xray.clone()).err());
+    }
+    if state.tor.lock().unwrap().is_some() {
+        errs.extend(state.tor_start(new.tor.clone()).err());
+    }
+    if state.tg.lock().unwrap().is_some() {
+        errs.extend(state.tg_start(new.tg.clone()).err());
+    }
+    refresh_tray(&app);
+    for e in ["overview-changed", "proxy-changed", "xray-changed", "tor-changed"] {
+        let _ = app.emit(e, ());
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        let e = errs.join("; ");
+        Err(tr!("Настройки загружены, но не всё перезапустилось: {e}", "Settings loaded, but not everything restarted: {e}"))
+    }
+}
+
+#[tauri::command(async)]
 fn open_path(path: String) -> R<()> {
     let p = PathBuf::from(&path);
     if !p.exists() {
@@ -2017,6 +2096,121 @@ fn save_settings(app: &AppHandle) {
     let st = app.state::<AppState>();
     let s = st.settings.lock().unwrap().clone();
     settings::save(&st.config_dir, &s);
+}
+
+// ---------- запасной путь: сайт не открылся через прокси-обходчик ----------
+
+/// По каким сайтам уже спрашивали (до перезапуска не спрашиваем снова) и когда
+/// было последнее уведомление: не чаще раза в минуту.
+struct FallbackAsked {
+    sites: std::collections::HashSet<String>,
+    last: Option<std::time::Instant>,
+}
+static FALLBACK: Mutex<Option<FallbackAsked>> = Mutex::new(None);
+const FALLBACK_GAP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// AUMID для уведомлений: у установленной версии ярлык в «Пуске» несёт
+/// идентификатор приложения; у dev-сборки ярлыка нет — Windows примет только
+/// чужой зарегистрированный (PowerShell), иначе уведомление молча не покажется.
+fn toast_app_id(app: &AppHandle) -> String {
+    // Сборка, запущенная из target\ (не установленная), — тоже без ярлыка.
+    let built = std::env::current_exe().is_ok_and(|p| p.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target")));
+    if cfg!(debug_assertions) || built {
+        tauri_winrt_notification::Toast::POWERSHELL_APP_ID.to_string()
+    } else {
+        app.config().identifier.clone()
+    }
+}
+
+fn toast_text(app: &AppHandle, title: &str, text: &str) {
+    let _ = tauri_winrt_notification::Toast::new(&toast_app_id(app)).title(title).text1(text).show();
+}
+
+/// Прокси дважды подряд не достучался до сайта: спросить, пустить ли его через Xray или Tor.
+fn fallback_ask(app: &AppHandle, site: String) {
+    let state = app.state::<AppState>();
+    let (on, xray_ok, rules) = {
+        let s = state.settings.lock().unwrap();
+        (s.fallback_notify, state.xray_dir.is_some() && !s.xray.servers.is_empty(), s.proxy.rules.clone())
+    };
+    let tor_ok = state.tor_dir.is_some();
+    if !on || !(xray_ok || tor_ok) || rules.xray.contains(&site) || rules.tor.contains(&site) {
+        return;
+    }
+    {
+        let mut g = FALLBACK.lock().unwrap();
+        let f = g.get_or_insert_with(|| FallbackAsked { sites: Default::default(), last: None });
+        if f.sites.contains(&site) || f.last.is_some_and(|t| t.elapsed() < FALLBACK_GAP) {
+            return;
+        }
+        f.sites.insert(site.clone());
+        f.last = Some(std::time::Instant::now());
+    }
+    let mut toast = tauri_winrt_notification::Toast::new(&toast_app_id(app))
+        .title(&tr!("{site} не открывается", "{site} won't open"))
+        .text1(&tr!(
+            "Прокси-обходчик не достучался до сайта. Пустить его через другой путь?",
+            "The bypass proxy couldn't reach the site. Route it another way?"
+        ))
+        .duration(tauri_winrt_notification::Duration::Long);
+    if xray_ok {
+        toast = toast.add_button(&tr!("Через Xray", "Via Xray"), "xray");
+    }
+    if tor_ok {
+        toast = toast.add_button(&tr!("Через Tor", "Via Tor"), "tor");
+    }
+    toast = toast.add_button(&tr!("Ничего не делать", "Do nothing"), "none");
+    let h = app.clone();
+    let _ = toast
+        .on_activated(move |arg| {
+            let (h, site) = (h.clone(), site.clone());
+            std::thread::spawn(move || fallback_apply(&h, &site, arg.as_deref()));
+            Ok(())
+        })
+        .show();
+}
+
+/// Кнопка уведомления: добавить сайт в список Xray или Tor и включить его.
+fn fallback_apply(app: &AppHandle, site: &str, choice: Option<&str>) {
+    let state = app.state::<AppState>();
+    let via = match choice {
+        Some("xray") => "xray",
+        Some("tor") => "tor",
+        Some(_) => return,
+        // Щелчок по самому уведомлению — открыть окно.
+        None => return show_main(app),
+    };
+    let r: R<()> = (|| {
+        let (mut pcfg, xcfg, tcfg) = {
+            let s = state.settings.lock().unwrap();
+            (s.proxy.clone(), s.xray.clone(), s.tor.clone())
+        };
+        let list = if via == "xray" { &mut pcfg.rules.xray } else { &mut pcfg.rules.tor };
+        if !list.iter().any(|d| d == site) {
+            list.push(site.to_string());
+        }
+        if via == "xray" && state.xray.lock().unwrap().is_none() {
+            state.xray_start(xcfg)?;
+        }
+        if via == "tor" && state.tor.lock().unwrap().is_none() {
+            state.tor_start(tcfg)?;
+        }
+        if state.proxy.lock().unwrap().is_some() {
+            state.proxy_start(pcfg)?;
+        } else {
+            state.update(|s| s.proxy = pcfg);
+        }
+        Ok(())
+    })();
+    refresh_tray(app);
+    for e in ["proxy-changed", "xray-changed", "tor-changed"] {
+        let _ = app.emit(e, ());
+    }
+    match r {
+        Ok(()) if via == "xray" => toast_text(app, &tr!("{site} — через Xray", "{site} — via Xray"), &tr!("Сайт добавлен в список Xray. Обновите страницу.", "The site is in the Xray list now. Reload the page.")),
+        Ok(()) => toast_text(app, &tr!("{site} — через Tor", "{site} — via Tor"), &tr!("Сайт пойдёт через Tor, как только он подключится.", "The site will go through Tor as soon as it connects.")),
+        Err(e) => toast_text(app, &tr!("Не получилось: {site}", "Failed: {site}"), &e),
+    }
 }
 
 /// Показать окно. Если оно было закрыто в трей (уничтожено вместе с WebView2),
@@ -2257,6 +2451,8 @@ pub fn run() {
                 mcp_trial: Mutex::new(None),
             });
             trial::watch(app.handle().clone());
+            let fb = app.handle().clone();
+            proxy::on_site_fail(move |site| fallback_ask(&fb, site));
 
             let handle = app.handle().clone();
             app.state::<AppState>().runner.set_notify(move || {
@@ -2514,6 +2710,9 @@ pub fn run() {
             list_add_presets,
             set_autostart,
             set_close_to_tray,
+            set_fallback_notify,
+            settings_export,
+            settings_import,
             set_language,
             open_path,
             quit_app,
@@ -2550,6 +2749,27 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::tray_family;
+
+    /// Показать уведомление с кнопками (то же, что при сбое сайта):
+    /// `cargo test live_toast -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_toast() {
+        let r = tauri_winrt_notification::Toast::new(tauri_winrt_notification::Toast::POWERSHELL_APP_ID)
+            .title("digital-bypass · проверка")
+            .text1("example.com не открывается. Пустить его через другой путь?")
+            .add_button("Через Xray", "xray")
+            .add_button("Через Tor", "tor")
+            .add_button("Ничего не делать", "none")
+            .on_activated(|a| {
+                println!("activated: {a:?}");
+                Ok(())
+            })
+            .show();
+        println!("show: {r:?}");
+        assert!(r.is_ok());
+        std::thread::sleep(std::time::Duration::from_secs(6));
+    }
 
     #[test]
     fn tray_families() {

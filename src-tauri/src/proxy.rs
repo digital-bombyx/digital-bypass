@@ -345,6 +345,36 @@ struct Trace {
     method: Option<Variant>,
     tries: u8,
     logged: bool,
+    /// До сайта не достучались: не соединилось или ни один способ нарезки не получил ответа.
+    up_failed: bool,
+}
+
+// ---------- сайт не открывается: запасной путь ----------
+
+/// Сколько неудач подряд за `FAIL_WINDOW` считается «сайт не открывается».
+const FAIL_THRESHOLD: u32 = 2;
+const FAIL_WINDOW: Duration = Duration::from_secs(180);
+
+type SiteFailHook = Box<dyn Fn(String) + Send + Sync>;
+static ON_SITE_FAIL: std::sync::OnceLock<SiteFailHook> = std::sync::OnceLock::new();
+
+/// Кого звать, когда сайт не открылся `FAIL_THRESHOLD` раза подряд (имя сайта).
+pub fn on_site_fail(f: impl Fn(String) + Send + Sync + 'static) {
+    let _ = ON_SITE_FAIL.set(Box::new(f));
+}
+
+/// Сайт для правил: IP как есть, домен — последние две части
+/// (три для `co.uk`, `com.ru` и т. п.). Правила совпадают и с поддоменами.
+pub fn site_of(host: &str) -> String {
+    let h = host.trim_matches(|c| c == '[' || c == ']').trim_end_matches('.').to_ascii_lowercase();
+    if h.parse::<IpAddr>().is_ok() {
+        return h;
+    }
+    let parts: Vec<&str> = h.split('.').filter(|p| !p.is_empty()).collect();
+    let n = parts.len();
+    let short_sld = n >= 3 && parts[n - 1].len() == 2 && ["co", "com", "net", "org", "gov", "edu", "ac", "msk", "spb"].contains(&parts[n - 2]);
+    let keep = if short_sld { 3 } else { 2 };
+    parts[n.saturating_sub(keep)..].join(".")
 }
 
 fn action_name(a: Option<Action>) -> &'static str {
@@ -1104,6 +1134,8 @@ struct Shared {
     /// Разобранные свои позиции (пусто, если не заданы).
     positions: Vec<Pos>,
     log: Mutex<std::collections::VecDeque<LogEntry>>,
+    /// Сайт → неудачи подряд и время первой из них.
+    fails: Mutex<std::collections::HashMap<String, (u32, std::time::Instant)>>,
 }
 
 /// Сколько помнить способ для сайта.
@@ -1333,7 +1365,7 @@ impl Shared {
             first.extend_from_slice(&tmp[..n]);
         }
         if self.cfg.auto && find_sni(&first).is_some() {
-            let (up, reply) = self.auto_connect(Some(up), &host.to_ascii_lowercase(), port, &first, tr)?;
+            let (up, reply) = self.auto_connect(Some(up), &host.to_ascii_lowercase(), port, &first, tr).inspect_err(|_| tr.up_failed = true)?;
             client.write_all(&reply)?;
             self.log_entry(tr, t0, true, None);
             return relay(client, up);
@@ -1364,7 +1396,38 @@ impl Shared {
             Ok(()) if tr.action == Some(Action::Block) => self.log_entry(&mut tr, t0, false, None),
             Ok(()) => {}
         }
+        self.note_result(&tr, r.is_ok());
         r
+    }
+
+    /// Сайт через нарезку или напрямую: удача сбрасывает счёт, неудача копится;
+    /// на `FAIL_THRESHOLD` подряд — сигнал приложению (один раз на серию).
+    fn note_result(&self, tr: &Trace, ok: bool) {
+        if tr.host.is_empty() || !matches!(tr.action, Some(Action::Bypass | Action::Pass)) || !matches!(tr.port, 80 | 443) {
+            return;
+        }
+        let site = site_of(&tr.host);
+        let mut f = self.fails.lock().unwrap();
+        if !tr.up_failed {
+            if ok {
+                f.remove(&site);
+            }
+            return;
+        }
+        if f.len() > 2048 {
+            f.clear();
+        }
+        let e = f.entry(site.clone()).or_insert((0, std::time::Instant::now()));
+        if e.1.elapsed() > FAIL_WINDOW {
+            *e = (0, std::time::Instant::now());
+        }
+        e.0 += 1;
+        if e.0 == FAIL_THRESHOLD {
+            drop(f);
+            if let Some(h) = ON_SITE_FAIL.get() {
+                h(site);
+            }
+        }
     }
 
     fn handle_inner(&self, mut client: TcpStream, tr: &mut Trace, t0: std::time::Instant) -> std::io::Result<()> {
@@ -1408,6 +1471,7 @@ impl Shared {
             let up = match self.connect(&host, port) {
                 Ok(u) => u,
                 Err(e) => {
+                    tr.up_failed = true;
                     let _ = client.write_all(&[5, 4, 0, 1, 0, 0, 0, 0, 0, 0]);
                     return Err(e);
                 }
@@ -1462,6 +1526,7 @@ impl Shared {
                 let up = match self.connect(&host, port) {
                     Ok(u) => u,
                     Err(e) => {
+                        tr.up_failed = true;
                         let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
                         return Err(e);
                     }
@@ -1500,7 +1565,7 @@ impl Shared {
                 let bypass = a == Action::Bypass && v.split != "none";
                 tr.action = Some(if bypass { Action::Bypass } else { Action::Pass });
                 self.count(if bypass { Action::Bypass } else { Action::Pass });
-                let mut up = self.connect(&host, port)?;
+                let mut up = self.connect(&host, port).inspect_err(|_| tr.up_failed = true)?;
                 if bypass {
                     // Обычный HTTP: DPI ищет домен в Host — режем запрос внутри заголовка.
                     send_parts(&mut up, &split_http(&head), v.disorder, v.oob)?;
@@ -1651,6 +1716,7 @@ impl Proxy {
             auto_retries: AtomicU64::new(0),
             positions,
             log: Mutex::new(std::collections::VecDeque::new()),
+            fails: Mutex::new(std::collections::HashMap::new()),
             cfg,
             stop: AtomicBool::new(false),
             active: AtomicU64::new(0),
@@ -1887,6 +1953,18 @@ pub fn system_restore(prev: &SystemProxy, port: u16) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn site_names() {
+        assert_eq!(site_of("rr3---sn-abc.googlevideo.com"), "googlevideo.com");
+        assert_eq!(site_of("www.YouTube.com."), "youtube.com");
+        assert_eq!(site_of("news.bbc.co.uk"), "bbc.co.uk");
+        assert_eq!(site_of("example.com"), "example.com");
+        assert_eq!(site_of("localhost"), "localhost");
+        assert_eq!(site_of("1.2.3.4"), "1.2.3.4");
+        assert_eq!(site_of("[2001:db8::1]"), "2001:db8::1");
+    }
+
     use super::*;
 
     /// Минимальный ClientHello с SNI.

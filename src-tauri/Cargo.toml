@@ -30,6 +30,8 @@ getrandom = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.8"
+# Уведомления Windows с кнопками (запасной путь через Xray/Tor). Тянет тот же windows 0.62, что и Tauri.
+tauri-winrt-notification = "0.8"
 # Управление памятью WebView2 при сворачивании (те же версии, что тянет Tauri).
 webview2-com = "0.39"
 windows-core = "0.62"

@@ -6,7 +6,7 @@
   import NetRules from "./NetRules.svelte";
   import McpCard from "./McpCard.svelte";
   import { t, i18n, type Lang } from "$lib/i18n.svelte";
-  import { FolderOpen, Power } from "@lucide/svelte";
+  import { FolderOpen, Power, Download, Upload } from "@lucide/svelte";
 
   const ov = $derived(app.ov!);
   const sourceLabel = $derived(
@@ -17,6 +17,27 @@
 
   async function saveTest() {
     await act(() => api.setTestParams(Number(timeout), Number(parallel)), t("Сохранено", "Saved"));
+  }
+
+  // Экспорт и импорт настроек.
+  let withSecrets = $state(false);
+  let fileInput = $state<HTMLInputElement | null>(null);
+  async function exportSettings() {
+    try {
+      const path = await api.settingsExport(withSecrets);
+      toast(t(`Настройки сохранены: ${path}`, `Settings saved: ${path}`), "ok");
+    } catch (e) {
+      toast(String(e));
+    }
+  }
+  async function importSettings(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    if (!confirm(t("Заменить текущие настройки настройками из файла? Работающие модули перезапустятся.", "Replace the current settings with the ones from the file? Running modules will restart."))) return;
+    const ok = await act(async () => api.settingsImport(await file.text()), t("Настройки загружены", "Settings loaded"));
+    if (ok !== undefined) location.reload();
   }
 </script>
 
@@ -80,6 +101,13 @@
     </div>
     <div class="line">
       <div>
+        <div class="t">{t("Предлагать запасной путь", "Offer a fallback route")}</div>
+        <div class="hint faint mono">{t("если прокси-обходчик дважды подряд не открыл сайт, Windows покажет уведомление: пустить его через Xray, через Tor или ничего не делать", "if the bypass proxy fails to open a site twice in a row, Windows shows a notification: route it via Xray, via Tor, or do nothing")}</div>
+      </div>
+      <Switch checked={ov.fallback_notify} disabled={app.busy} onchange={(v) => act(() => api.setFallbackNotify(v))} />
+    </div>
+    <div class="line">
+      <div>
         <div class="t">{t("Служба zapret", "zapret service")}</div>
         <div class="hint faint mono">
           {ov.status.service_installed ? t("установлена", "installed") : t("не установлена", "not installed")} · {t("режим «служба» переключается на главной", "service mode is switched on the main tab")}
@@ -95,6 +123,20 @@
   <NetRules />
 
   <McpCard />
+
+  <section class="card blk">
+    <div class="label">{t("перенос настроек", "move settings")}</div>
+    <div class="hint faint mono">{t("Файл JSON со всеми настройками: стратегия, списки, прокси, Tor, Xray, MCP. Состояние этого ПК (что сейчас включено, прежние DNS и прокси Windows) не переносится.", "A JSON file with every setting: strategy, lists, proxy, Tor, Xray, MCP. This PC's state (what is on now, the previous Windows DNS and proxy) is not included.")}</div>
+    <div class="line io">
+      <label class="chk mono"><input type="checkbox" bind:checked={withSecrets} /> {t("с секретами", "include secrets")}</label>
+      <span class="hint faint mono grow">{withSecrets ? t("в файле будут подписки Xray, токен MCP, пароли и ключи — не отправляйте его другим", "the file will contain Xray subscriptions, the MCP token, passwords and keys — don't share it") : t("без подписок Xray, токена MCP, паролей и ключей Worker — при импорте останутся свои", "without Xray subscriptions, the MCP token, passwords and Worker keys — your own are kept on import")}</span>
+    </div>
+    <div class="actions">
+      <button class="btn sm" disabled={app.busy} onclick={exportSettings}><Download size={13} /> {t("Экспорт", "Export")}</button>
+      <button class="btn sm" disabled={app.busy} onclick={() => fileInput?.click()}><Upload size={13} /> {t("Импорт…", "Import…")}</button>
+      <input bind:this={fileInput} type="file" accept=".json,application/json" hidden onchange={importSettings} />
+    </div>
+  </section>
 
   <section class="card blk">
     <div class="label">{t("тесты", "tests")}</div>
@@ -135,6 +177,27 @@
     font-size: 11px;
     color: var(--danger-text);
     white-space: pre-wrap;
+  }
+  .io {
+    align-items: flex-start;
+    gap: 12px;
+    padding-top: 8px;
+  }
+  .chk {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
   }
   .dirrow {
     display: flex;

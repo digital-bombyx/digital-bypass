@@ -19,6 +19,7 @@ const state: any = {
   addons: { wireguard: false, lean_udp: false, hide_windivert: false },
   windivert_hidden: false,
   autostart: false,
+  fallback_notify: true,
   close_to_tray: true,
   test_timeout: 4,
   test_parallel: 16,
@@ -557,6 +558,14 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       return;
     case "set_close_to_tray":
       state.close_to_tray = args.enabled;
+      return;
+    case "set_fallback_notify":
+      state.fallback_notify = args.enabled;
+      return;
+    case "settings_export":
+      return String.raw`C:\Users\user\Downloads\digital-bypass-settings-2026-12-02` + (args.secrets ? "-with-secrets" : "") + ".json";
+    case "settings_import":
+      if (!args.text.includes('"digital-bypass"')) throw "это не файл настроек digital-bypass";
       return;
     default:
       return null;

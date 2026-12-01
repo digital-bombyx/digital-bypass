@@ -39,6 +39,9 @@ pub struct Settings {
     pub tor: crate::tor::Config,
     /// Xray (серверы, подписки, маршрутизация).
     pub xray: crate::xray::Config,
+    /// Сайт не открылся через прокси-обходчик — уведомление Windows с выбором
+    /// «через Xray / через Tor / ничего».
+    pub fallback_notify: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -85,6 +88,7 @@ impl Default for Settings {
             addons: Default::default(),
             tor: Default::default(),
             xray: Default::default(),
+            fallback_notify: true,
         }
     }
 }
@@ -104,6 +108,131 @@ mod tests {
         assert!(!g(-1500, 100).visible_on(&mons));
         assert!(!WindowGeom { width: 10, ..g(100, 100) }.visible_on(&mons));
     }
+
+    fn sample() -> Settings {
+        let mut s = Settings::default();
+        s.mcp.token = "tok-A".into();
+        s.proxy.pass = "pw".into();
+        s.proxy.worker.key = "wk".into();
+        s.xray.subs.push(crate::xray::Sub { id: "s".into(), name: "n".into(), url: "https://sub.example/secret".into(), info: Default::default(), updated: 0, error: None });
+        s.xray.routing.direct = vec!["example.ru".into()];
+        s.proxy_enabled = true;
+        s.xray.enabled = true;
+        s.language = "en".into();
+        s
+    }
+
+    #[test]
+    fn export_without_secrets() {
+        let v = export(&sample(), false);
+        let t = v.to_string();
+        assert!(!t.contains("tok-A") && !t.contains("sub.example") && !t.contains("\"pw\"") && !t.contains("\"wk\""), "{t}");
+        assert_eq!(v["settings"]["xray"]["routing"]["direct"][0], "example.ru");
+        assert!(v["settings"].get("proxy_enabled").is_none());
+        assert_eq!(v["settings"]["xray"]["enabled"], false);
+        assert_eq!(v["secrets"], false);
+        assert!(export(&sample(), true).to_string().contains("sub.example"));
+    }
+
+    #[test]
+    fn import_keeps_local_state_and_secrets() {
+        let file = export(&sample(), false).to_string();
+        // Другой ПК: свои секреты и своё «что включено».
+        let mut cur = Settings::default();
+        cur.mcp.token = "tok-B".into();
+        cur.proxy.pass = "mine".into();
+        cur.proxy_enabled = false;
+        let s = import(&file, &cur).unwrap();
+        assert_eq!(s.language, "en");
+        assert_eq!(s.xray.routing.direct, vec!["example.ru".to_string()]);
+        assert_eq!((s.mcp.token.as_str(), s.proxy.pass.as_str()), ("tok-B", "mine"));
+        assert!(!s.proxy_enabled && !s.xray.enabled);
+        // С секретами — берутся из файла.
+        let s = import(&export(&sample(), true).to_string(), &cur).unwrap();
+        assert_eq!((s.mcp.token.as_str(), s.xray.subs.len()), ("tok-A", 1));
+        assert!(import("{\"foo\":1}", &cur).is_err());
+        assert!(import("not json", &cur).is_err());
+    }
+}
+
+// ---------- экспорт и импорт ----------
+
+/// Поля с ключами и личными адресами (JSON Pointer). Без секретов они пустые.
+const SECRETS: &[&str] = &[
+    "/mcp/token",
+    "/proxy/user",
+    "/proxy/pass",
+    "/proxy/worker/host",
+    "/proxy/worker/key",
+    "/tg/secret",
+    "/tg/cf_workers",
+    "/xray/subs",
+    "/xray/servers",
+];
+
+/// Файл экспорта: пометка приложения, версия, были ли секреты, сами настройки.
+/// Состояние этого ПК (прежний системный прокси и DNS, окно, папка, что сейчас
+/// включено) в файл не попадает.
+pub fn export(s: &Settings, secrets: bool) -> serde_json::Value {
+    let mut v = serde_json::to_value(s).unwrap_or_default();
+    if let Some(o) = v.as_object_mut() {
+        for k in ["proxy_prev", "dns_stub", "window", "zapret_dir", "last_enabled", "proxy_enabled"] {
+            o.remove(k);
+        }
+    }
+    for p in ["/tor/enabled", "/xray/enabled", "/tg/enabled", "/mcp/enabled"] {
+        if let Some(x) = v.pointer_mut(p) {
+            *x = false.into();
+        }
+    }
+    if !secrets {
+        for p in SECRETS {
+            if let Some(x) = v.pointer_mut(p) {
+                *x = if x.is_array() { serde_json::json!([]) } else { "".into() };
+            }
+        }
+    }
+    serde_json::json!({ "app": "digital-bypass", "version": env!("CARGO_PKG_VERSION"), "secrets": secrets, "settings": v })
+}
+
+/// Настройки из файла экспорта поверх текущих. Состояние этого ПК и то, что
+/// сейчас включено, остаётся своим; в файле без секретов — свои секреты.
+pub fn import(text: &str, cur: &Settings) -> Result<Settings, String> {
+    let bad = || crate::tr!("это не файл настроек digital-bypass", "this is not a digital-bypass settings file");
+    let root: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| bad())?;
+    if root.get("app").and_then(|a| a.as_str()) != Some("digital-bypass") {
+        return Err(bad());
+    }
+    let secrets = root.get("secrets").and_then(|x| x.as_bool()).unwrap_or(false);
+    let mut v = root.get("settings").cloned().filter(|s| s.is_object()).ok_or_else(bad)?;
+    if !secrets {
+        let mine = serde_json::to_value(cur).unwrap_or_default();
+        for p in SECRETS {
+            if let (Some(x), Some(m)) = (v.pointer_mut(p), mine.pointer(p)) {
+                *x = m.clone();
+            }
+        }
+    }
+    let mut s: Settings = serde_json::from_value(v).map_err(|e| crate::tr!("файл повреждён: {e}", "the file is damaged: {e}"))?;
+    s.proxy.normalize();
+    s.tor.normalize();
+    s.proxy_prev = cur.proxy_prev.clone();
+    s.dns_stub = cur.dns_stub.clone();
+    s.window = cur.window;
+    s.zapret_dir = cur.zapret_dir.clone();
+    s.last_enabled = cur.last_enabled;
+    s.proxy_enabled = cur.proxy_enabled;
+    s.tor.enabled = cur.tor.enabled;
+    s.xray.enabled = cur.xray.enabled;
+    s.tg.enabled = cur.tg.enabled;
+    s.mcp.enabled = cur.mcp.enabled;
+    if s.mcp.token.is_empty() {
+        s.mcp.token = cur.mcp.token.clone();
+    }
+    if crate::telegram::parse_secret(&s.tg.secret).is_err() {
+        s.tg.secret = cur.tg.secret.clone();
+    }
+    Ok(s)
 }
 
 pub fn path(config_dir: &Path) -> PathBuf {

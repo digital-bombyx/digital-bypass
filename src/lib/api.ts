@@ -35,6 +35,7 @@ export type Overview = {
   mode: "process" | "service";
   autostart: boolean;
   close_to_tray: boolean;
+  fallback_notify: boolean;
   test_timeout: number;
   test_parallel: number;
   testing: boolean;
@@ -396,6 +397,9 @@ export const api = {
   status: () => invoke<Status>("status"),
   logTail: () => invoke<string[]>("log_tail"),
   setZapretDir: (path: string) => invoke<Overview>("set_zapret_dir", { path }),
+  setFallbackNotify: (enabled: boolean) => invoke<void>("set_fallback_notify", { enabled }),
+  settingsExport: (secrets: boolean) => invoke<string>("settings_export", { secrets }),
+  settingsImport: (text: string) => invoke<void>("settings_import", { text }),
   selectStrategy: (file: string) => invoke<void>("select_strategy", { file }),
   enable: () => invoke<void>("enable"),
   disable: () => invoke<void>("disable"),
