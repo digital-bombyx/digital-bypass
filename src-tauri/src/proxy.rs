@@ -2446,6 +2446,37 @@ mod tests {
         }
     }
 
+    /// Сеть: сайт, который нарезка не открывает (FALLBACK_HOST, по умолчанию Instagram),
+    /// дважды через прокси — должен прийти сигнал «сайт не открывается».
+    /// `cargo test live_fallback -- --ignored --nocapture`. Системный прокси не трогает.
+    #[test]
+    #[ignore]
+    fn live_fallback() {
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let fired = Arc::new(Mutex::new(Vec::<String>::new()));
+        let f2 = fired.clone();
+        on_site_fail(move |s| f2.lock().unwrap().push(s));
+        let cfg = Config { port, system: false, log: true, ..Default::default() };
+        let p = Proxy::start(cfg, &[]).unwrap();
+        let host = std::env::var("FALLBACK_HOST").unwrap_or_else(|_| "www.instagram.com".into());
+        for round in 1..=2 {
+            let t = std::time::Instant::now();
+            let out = std::process::Command::new(crate::util::system32("curl.exe"))
+                .args(["-s", "-o", "NUL", "-w", "%{http_code}", "--max-time", "40"])
+                .args(["-x", &format!("http://127.0.0.1:{port}"), &format!("https://{host}/")])
+                .output()
+                .unwrap();
+            println!("round {round}: http {} exit {:?} in {:?}", String::from_utf8_lossy(&out.stdout), out.status.code(), t.elapsed());
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        for e in p.log() {
+            println!("LOG {:<22} {:<7} {:<24} tries {} ok {} {:?}", e.host, e.action, e.method.unwrap_or_default(), e.tries, e.ok, e.error);
+        }
+        println!("fired: {:?}", fired.lock().unwrap());
+    }
+
     /// Сквозной тест на loopback: «сервер» получает три TLS-записи, склейка
     /// их payload равна исходному ClientHello.
     #[test]
