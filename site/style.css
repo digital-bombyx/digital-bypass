@@ -1315,22 +1315,27 @@ h2 {
     repeating-linear-gradient(180deg, transparent 0 calc(1.9rem - 1px), oklch(100% 0 0 / 0.022) calc(1.9rem - 1px) 1.9rem),
     var(--bg-2);
   box-shadow: 0 30px 60px -40px #000;
-  /* водяной знак */
+  /* крупный контурный «?» у правого края, за ним мягкий свет */
   &::before {
-    content: "копия";
+    content: "?";
     position: absolute;
+    right: clamp(1rem, 6vw, 7rem);
     top: 50%;
-    left: 55%;
+    translate: 0 -50%;
     z-index: -1;
-    translate: -50% -50%;
-    rotate: -16deg;
-    font: 600 clamp(4rem, 2rem + 9vw, 9rem)/1 var(--serif);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: transparent;
-    -webkit-text-stroke: 1px oklch(70% 0.1 258 / 0.09);
+    font: 500 clamp(16rem, 10rem + 18vw, 30rem)/1 var(--serif);
+    color: oklch(60% 0.15 258 / 0.05);
+    -webkit-text-stroke: 1px oklch(72% 0.12 258 / 0.22);
+    rotate: 8deg;
     pointer-events: none;
-    white-space: nowrap;
+  }
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    background: radial-gradient(40rem 26rem at 88% 70%, oklch(48% 0.18 258 / 0.14), transparent 70%);
+    pointer-events: none;
   }
 }
 .proto-head,
@@ -1348,27 +1353,6 @@ h2 {
 .proto-head {
   background: var(--bg-2);
   border-bottom: 1px solid var(--line);
-  .rec {
-    margin-inline-start: auto;
-    color: var(--bad);
-    &::before {
-      content: "";
-      display: inline-block;
-      width: 0.55em;
-      height: 0.55em;
-      margin-inline-end: 0.5em;
-      border-radius: 50%;
-      background: currentColor;
-      @media (prefers-reduced-motion: no-preference) {
-        animation: rec 1.6s steps(2, jump-none) infinite;
-      }
-    }
-  }
-}
-@keyframes rec {
-  50% {
-    opacity: 0.15;
-  }
 }
 .proto-foot {
   background: var(--bg-2);
@@ -1778,9 +1762,6 @@ h2 {
   }
   .faq details[open] summary::after {
     content: "[ hide ]";
-  }
-  .protocol::before {
-    content: "copy";
   }
   .closing-body::after {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Cdefs%3E%3Cpath id='c' d='M100 100 m-74 0 a74 74 0 1 1 148 0 a74 74 0 1 1 -148 0'/%3E%3C/defs%3E%3Cg fill='none' stroke='%237aa2ff' stroke-opacity='.16'%3E%3Ccircle cx='100' cy='100' r='94' stroke-width='2'/%3E%3Ccircle cx='100' cy='100' r='88'/%3E%3Ccircle cx='100' cy='100' r='58'/%3E%3C/g%3E%3Ctext font-family='monospace' font-size='15' letter-spacing='4' fill='%237aa2ff' fill-opacity='.18'%3E%3CtextPath href='%23c'%3EACCESS GRANTED %C2%B7 DIGITAL-BYPASS %C2%B7 ACCESS GRANTED %C2%B7%3C/textPath%3E%3C/text%3E%3Ctext x='100' y='112' text-anchor='middle' font-family='monospace' font-size='30' font-weight='700' fill='%237aa2ff' fill-opacity='.18'%3E%E2%98%85%3C/text%3E%3C/svg%3E");
