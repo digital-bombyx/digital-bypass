@@ -369,8 +369,10 @@ fn overview_of(state: &AppState) -> Overview {
         bundle_error: state.bundle_error.lock().unwrap().clone(),
         addons: s.addons.clone(),
         windivert_hidden: dir_hidden(state),
-        language: state.settings.lock().unwrap().language.clone(),
-        theme: state.settings.lock().unwrap().theme.clone(),
+        // Из копии `s`: два `settings.lock()` в одном литерале держат первую блокировку
+        // до конца выражения — второй ждал сам себя, и приложение висло при запуске.
+        language: s.language.clone(),
+        theme: s.theme.clone(),
     }
 }
 
