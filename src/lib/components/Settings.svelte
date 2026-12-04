@@ -6,7 +6,7 @@
   import NetRules from "./NetRules.svelte";
   import McpCard from "./McpCard.svelte";
   import { t, i18n, type Lang } from "$lib/i18n.svelte";
-  import { FolderOpen, Power, Download, Upload, Code, Globe, Megaphone, MessagesSquare } from "@lucide/svelte";
+  import { FolderOpen, Power, Download, Upload } from "@lucide/svelte";
 
   const ov = $derived(app.ov!);
   const sourceLabel = $derived(
@@ -18,15 +18,6 @@
   async function saveTest() {
     await act(() => api.setTestParams(Number(timeout), Number(parallel)), t("Сохранено", "Saved"));
   }
-
-  // «О программе»: ссылки открываются в браузере или в Telegram.
-  const links = [
-    { url: "https://github.com/digital-bombyx/digital-bypass", label: "GitHub", icon: Code },
-    { url: "https://digital-bypass.site", label: () => t("Сайт", "Website"), icon: Globe },
-    { url: "https://t.me/digital_bypass", label: () => t("Канал", "Channel"), icon: Megaphone },
-    { url: "https://t.me/digital_bypass_chat", label: () => t("Чат", "Chat"), icon: MessagesSquare },
-  ];
-  const open = (url: string) => api.openUrl(url).catch((e) => toast(String(e)));
 
   // Экспорт и импорт настроек.
   let withSecrets = $state(false);
@@ -175,20 +166,6 @@
     </div>
   </section>
 
-  <section class="card blk about">
-    <div class="head">
-      <div class="label">{t("о программе", "about")}</div>
-      <span class="chip amber mono">v{ov.app_version}</span>
-    </div>
-    <div class="hint faint mono">{t("Бесплатный мультитул для обхода блокировок на Windows. Новые версии — в канале, вопросы и идеи — в чате.", "A free censorship-bypass multitool for Windows. New releases are announced in the channel; questions and ideas go to the chat.")}</div>
-    <div class="links">
-      {#each links as l (l.url)}
-        {@const Icon = l.icon}
-        <button class="btn sm" title={l.url} onclick={() => open(l.url)}><Icon size={13} /> {typeof l.label === "string" ? l.label : l.label()}</button>
-      {/each}
-    </div>
-  </section>
-
   <button class="btn ghost quit" onclick={() => api.quit()}><Power size={13} /> {t("Выйти из приложения", "Quit the app")}</button>
   <!-- Сведения об авторстве (GPL-3.0, NOTICE: дополнительное условие 7b). Не удалять в форках. -->
   <div class="foot faint mono">
@@ -288,12 +265,6 @@
   }
   .quit {
     align-self: center;
-  }
-  .links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 10px;
   }
   .foot .url {
     user-select: text;

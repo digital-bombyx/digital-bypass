@@ -7,15 +7,16 @@
   import Zapret2 from "$lib/components/Zapret2.svelte";
   import Hosts from "$lib/components/Hosts.svelte";
   import Settings from "$lib/components/Settings.svelte";
+  import About from "$lib/components/About.svelte";
   import Dns from "$lib/components/Dns.svelte";
   import Proxy from "$lib/components/Proxy.svelte";
   import Diag from "$lib/components/Diag.svelte";
   import Telegram from "$lib/components/Telegram.svelte";
   import Tor from "$lib/components/Tor.svelte";
   import Xray from "$lib/components/Xray.svelte";
-  import { Power, Globe, Network, Settings2, ShieldAlert, Waypoints, Stethoscope, Send, Layers, Rocket, Bot } from "@lucide/svelte";
+  import { Power, Globe, Network, Settings2, ShieldAlert, Waypoints, Stethoscope, Send, Layers, Rocket, Bot, Info } from "@lucide/svelte";
 
-  type Tab = "home" | "hosts" | "dns" | "proxy" | "telegram" | "tor" | "xray" | "diag" | "settings";
+  type Tab = "home" | "hosts" | "dns" | "proxy" | "telegram" | "tor" | "xray" | "diag" | "about" | "settings";
   let tab = $state<Tab>("home");
   let dirInput = $state("");
   /** Вкладки, которым нужна папка zapret; DNS и настройки работают без неё. */
@@ -34,7 +35,8 @@
     { id: "telegram", label: () => "Telegram", icon: Send, hint: () => t("Прокси для Telegram Desktop", "A proxy for Telegram Desktop") },
     { id: "dns", label: () => "DNS", icon: Network, group: () => "dns", hint: () => t("DNS адаптера, DoH и проверка подмены", "Adapter DNS, DoH and spoofing check") },
     { id: "hosts", label: () => "Hosts", icon: Globe, hint: () => t("Файл hosts", "The hosts file") },
-    { id: "settings", label: () => "Settings", icon: Settings2, group: () => "", hint: () => t("Настройки", "Settings") },
+    { id: "about", label: () => "About", icon: Info, group: () => "", hint: () => t("О программе: версия, ссылки, канал и чат", "About: version, links, channel and chat") },
+    { id: "settings", label: () => "Settings", icon: Settings2, hint: () => t("Настройки", "Settings") },
   ];
   /** Состояние модулей для точек в меню и строки системного прокси. */
   let mods = $state<Modules | null>(null);
@@ -73,6 +75,7 @@
     tor: "tor",
     xray: "xray",
     diag: "check",
+    about: "about",
     settings: "settings",
   };
 
@@ -134,7 +137,7 @@
         {#if tb.group}
           <div class="group mono" class:spacer={!tb.group()}>{tb.group()}</div>
         {/if}
-        {#if tb.id === "settings" && mods?.system_proxy}
+        {#if tb.id === "about" && mods?.system_proxy}
           {@const sp = mods.system_proxy}
           <div class="sysproxy mono" title={t("Системный прокси Windows — прокси-обходчик; куда по умолчанию уходит трафик", "Windows system proxy is the bypass proxy; where traffic goes by default")}>
             <span class="dot on"></span>
@@ -169,6 +172,7 @@
       {:else if tab === "tor"}<Tor />
       {:else if tab === "xray"}<Xray />
       {:else if tab === "diag"}<Diag go={(id) => (tab = id as Tab)} />
+      {:else if tab === "about"}<About />
       {:else}<Settings />{/if}
     </div></main>
     </div>
