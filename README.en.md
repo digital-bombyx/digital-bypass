@@ -15,6 +15,8 @@ One-click zapret2, a bypass proxy without admin rights, Xray with your own serve
 ![Svelte](https://img.shields.io/badge/Svelte-5-58a6ff?style=flat&labelColor=0f1216)
 ![License](https://img.shields.io/badge/license-GPL--3.0-58a6ff?style=flat&labelColor=0f1216)
 [![Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-d97757?style=flat&labelColor=0f1216)](https://claude.com/claude-code)
+[![Telegram](https://img.shields.io/badge/Telegram-channel-26A5E4?style=flat&labelColor=0f1216&logo=telegram)](https://t.me/digital_bypass)
+[![Chat](https://img.shields.io/badge/Telegram-chat-26A5E4?style=flat&labelColor=0f1216&logo=telegram)](https://t.me/digital_bypass_chat)
 
 </div>
 
@@ -97,6 +99,7 @@ A client for your own VLESS, VMess, Trojan and Shadowsocks servers on the offici
 - **Latency** is a real request through each server; "Auto: the fastest" switches by itself when a server fails.
 - **ClientHello splitting to the server** — when the server itself is cut by SNI.
 - SOCKS5/HTTP on `127.0.0.1:10820` (configurable); the bypass proxy sends chosen domains, the zapret lists or all traffic through Xray.
+- **TUN mode** — all PC traffic through Xray, including UDP, games and apps without proxy support. Xray-core's built-in TUN inbound and a [Wintun](https://www.wintun.net/) adapter: routes and DNS leak protection are set up automatically, Russian sites and the local network stay direct. Needs administrator rights.
 
 ### 🩺 Check
 
@@ -179,6 +182,13 @@ npm run tauri build
 
 `scripts/sync-xray.mjs` downloads Xray-core from GitHub (offline: `$env:XRAY_ZIP`), `scripts/sync-tor.mjs` downloads the Tor Expert Bundle from dist.torproject.org (older versions from archive.torproject.org) and checks its SHA-256 (offline: `$env:TOR_TARBALL = "path\to\archive.tar.gz"`).
 
+## 💬 News and discussion
+
+- **Channel** [@digital_bypass](https://t.me/digital_bypass) — new releases and what changed (in Russian).
+- **Chat** [@digital_bypass_chat](https://t.me/digital_bypass_chat) — questions, ideas and setup help.
+
+Bugs and suggestions are also welcome in [Issues](https://github.com/digital-bombyx/digital-bypass/issues).
+
 ## 🙏 Credits
 
 - **[bol-van](https://github.com/bol-van)** — [zapret](https://github.com/bol-van/zapret) and [zapret2](https://github.com/bol-van/zapret2).
@@ -187,7 +197,8 @@ npm run tauri build
 - Authors of [PR #18202](https://github.com/Flowseal/zapret-discord-youtube/pull/18202) — the zapret2 port.
 - **[basil00/WinDivert](https://github.com/basil00/WinDivert)**, **[hyperion-cs/dpi-checkers](https://github.com/hyperion-cs/dpi-checkers)**.
 - **[Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)** (MIT) — the Telegram module is a port of it; the Worker script and the CF domain list come from it.
-- **[XTLS/Xray-core](https://github.com/XTLS/Xray-core)** (MPL-2.0) — the Xray tab core and the geoip/geosite files from the same release. Link parsing follows [v2rayN](https://github.com/2dust/v2rayN).
+- **[XTLS/Xray-core](https://github.com/XTLS/Xray-core)** (MPL-2.0) — the Xray tab core and the geoip/geosite files from the same release.
+- **[Wintun](https://www.wintun.net/)** (WireGuard LLC) — the virtual adapter for TUN mode; `wintun.dll` comes unmodified from the same Xray archive (license in `LICENSE-Wintun` in the xray folder). Link parsing follows [v2rayN](https://github.com/2dust/v2rayN).
 - **[Twemoji](https://github.com/twitter/twemoji)** (CC-BY 4.0) via [country-flag-emoji-polyfill](https://github.com/talkjs/country-flag-emoji-polyfill) (MIT) — country flags in server names: Windows has none of its own.
 - **[The Tor Project](https://www.torproject.org/)** — tor and lyrebird (Tor Expert Bundle, BSD-3-Clause and others; license texts in `tor\docs`).
 - **[scriptzteam/Tor-Bridges-Collector-v2](https://github.com/scriptzteam/Tor-Bridges-Collector-v2), [OnionHop-Bridges-Collector](https://github.com/center2055/OnionHop-Bridges-Collector), [javadz501/Tor-Bridges-Collector](https://github.com/javadz501/Tor-Bridges-Collector), [igareck/vpn-configs-for-russia](https://github.com/igareck/vpn-configs-for-russia)** — bridge lists for the search; Snowflake settings and some bridges come from the Tor Project API (moat).

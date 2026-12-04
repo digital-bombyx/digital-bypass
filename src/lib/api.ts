@@ -245,13 +245,14 @@ export type XrayStatus = {
   selected: string;
   routing: XrayRouting;
   fragment: boolean;
+  tun: boolean;
   enabled: boolean;
   subs: XraySub[];
   servers: XrayServer[];
   pings: Record<string, XrayPing>;
   speeds: Record<string, XraySpeed>;
   speed_testing: boolean;
-  status: { running: boolean; ready: boolean; port: number; server: string; error: string | null; uptime: number };
+  status: { running: boolean; ready: boolean; port: number; server: string; error: string | null; uptime: number; tun?: boolean };
   available: boolean;
   version: string | null;
   domains: string[];
@@ -479,6 +480,7 @@ export const api = {
   xrayServerRemove: (id: string) => invoke<XrayStatus>("xray_server_remove", { id }),
   xrayTest: () => invoke<XrayStatus>("xray_test"),
   xraySpeed: (ids: string[] | null) => invoke<XrayStatus>("xray_speed", { ids }),
+  xraySetTun: (on: boolean) => invoke<XrayStatus>("xray_set_tun", { on }),
   xraySpeedStop: () => invoke<void>("xray_speed_stop"),
   xrayLog: () => invoke<string[]>("xray_log"),
   xraySetDomains: (domains: string[], scope?: TorScope) => invoke<XrayStatus>("xray_set_domains", { domains, scope: scope ?? null }),

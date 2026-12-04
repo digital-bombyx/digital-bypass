@@ -34,6 +34,7 @@ const xr: any = {
   selected: "auto",
   routing: { ru_direct: true, ads_block: false, direct: [], proxy: [], block: [] },
   fragment: false,
+  tun: false,
   enabled: false,
   subs: [{ id: "s1", name: "sub.example.com", url: "https://sub.example.com/sub/…", info: { upload: 23064, download: 69686, total: 0, expire: 0, update_hours: 12, title: "" }, updated: Math.floor(Date.now() / 1000) - 3600, error: null }],
   servers: [
@@ -455,6 +456,10 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       xr.speed_testing = false;
       return structuredClone(xr);
     }
+    case "xray_set_tun":
+      xr.tun = args.on;
+      if (xr.status.running) xr.status = { ...xr.status, tun: args.on };
+      return structuredClone(xr);
     case "xray_speed_stop":
       xr.speed_testing = false;
       return null;

@@ -1,6 +1,7 @@
 // Скачивает Xray-core для Windows с GitHub XTLS, сверяет SHA-256 и кладёт в
 // src-tauri/xray: xray.exe, geoip.dat, geosite.dat (теги ru, category-ru,
-// category-ads-all и др.) и LICENSE (MPL-2.0). wintun.dll не берём — режима TUN пока нет.
+// category-ads-all и др.), LICENSE (MPL-2.0), а для режима TUN — wintun.dll и
+// LICENSE-Wintun из того же архива (драйвер WireGuard LLC, подписан).
 //
 // Хэш закреплён по официальному Xray-windows-64.zip.dgst релиза. Новая версия —
 // поменять XRAY_VERSION и XRAY_SHA256 (строка SHA2-256 из .dgst).
@@ -21,7 +22,8 @@ const stamp = join(dest, "bundle.json");
 
 if (existsSync(stamp)) {
   try {
-    if (JSON.parse(readFileSync(stamp, "utf8")).version === XRAY_VERSION) {
+    // wintun.dll проверяем отдельно: раньше его не копировали.
+    if (JSON.parse(readFileSync(stamp, "utf8")).version === XRAY_VERSION && existsSync(join(dest, "wintun.dll"))) {
       console.log(`[sync-xray] xray ${XRAY_VERSION} уже на месте`);
       process.exit(0);
     }
@@ -55,7 +57,7 @@ try {
   execSync(`"${tar}" -xf "${join(tmp, "x.zip")}" -C "${tmp}"`, { stdio: "inherit" });
   rmSync(dest, { recursive: true, force: true });
   mkdirSync(dest, { recursive: true });
-  for (const f of ["xray.exe", "geoip.dat", "geosite.dat", "LICENSE"]) cpSync(join(tmp, f), join(dest, f));
+  for (const f of ["xray.exe", "geoip.dat", "geosite.dat", "LICENSE", "wintun.dll", "LICENSE-Wintun"]) cpSync(join(tmp, f), join(dest, f));
   writeFileSync(stamp, JSON.stringify({ version: XRAY_VERSION, sha256: XRAY_SHA256, source: URL }, null, 2));
   console.log(`[sync-xray] xray ${XRAY_VERSION} → ${dest}`);
 } finally {

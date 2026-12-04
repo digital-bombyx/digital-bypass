@@ -11,6 +11,12 @@
 //!   через сервер; `IPIfNonMatch` — чтобы geoip:ru срабатывал и для доменов.
 //!   Системный DNS для остальных нельзя: провайдер отвечает заглушками из РФ,
 //!   и заблокированный сайт ушёл бы «напрямую».
+//! - TUN (`Config.tun`): вход `tun` самого Xray-core на адаптере Wintun (wintun.dll
+//!   рядом с xray.exe). Xray сам прописывает маршрут 0.0.0.0/0 в адаптер
+//!   (`autoSystemRoutingTable`), а свои соединения привязывает к основному
+//!   интерфейсу (`autoOutboundsInterface`) — без петли. DNS системы идёт на адрес в
+//!   подсети адаптера и отвечается выходом `dns`; фильтры WFP (`autoSystemWfpBlockLeak`)
+//!   не дают DNS и IPv6 уйти мимо. Нужны права администратора.
 use crate::xraylinks::{Server, SubInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -82,13 +88,15 @@ pub struct Config {
     pub routing: Routing,
     /// Нарезка ClientHello к серверу (finalmask fragment) — если сервер режут по SNI.
     pub fragment: bool,
+    /// Режим TUN: весь трафик ПК (TCP и UDP) через Xray, не только через прокси.
+    pub tun: bool,
     pub enabled: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         // 10808/10809 обычно заняты v2rayN — берём свой порт.
-        Config { port: 10820, subs: Vec::new(), servers: Vec::new(), selected: AUTO.into(), routing: Routing::default(), fragment: false, enabled: false }
+        Config { port: 10820, subs: Vec::new(), servers: Vec::new(), selected: AUTO.into(), routing: Routing::default(), fragment: false, tun: false, enabled: false }
     }
 }
 
@@ -162,6 +170,28 @@ fn tagged(e: &Entry, tag: &str, fragment: bool) -> Vec<Value> {
     out
 }
 
+/// Адаптер TUN: имя, подсеть (адрес адаптера — первый), адрес, на который Windows шлёт DNS.
+pub const TUN_NAME: &str = "digital-bypass";
+const TUN_GATEWAY: &str = "172.19.77.1/30";
+const TUN_DNS: &str = "172.19.77.2";
+
+fn tun_inbound(sniffing: &Value) -> Value {
+    json!({
+        "tag": "tun", "protocol": "tun", "port": 0,
+        "settings": {
+            "name": TUN_NAME,
+            "mtu": 1500,
+            "gateway": [TUN_GATEWAY],
+            "dns": [TUN_DNS],
+            // Весь IPv4 — в адаптер; IPv6 без маршрута блокирует misconfigtun, чтобы не шёл мимо.
+            "autoSystemRoutingTable": ["0.0.0.0/0"],
+            "autoOutboundsInterface": "auto",
+            "autoSystemWfpBlockLeak": ["dns", "misconfigtun"]
+        },
+        "sniffing": sniffing
+    })
+}
+
 /// Полный конфиг Xray. `selected` — один сервер или несколько (авто).
 pub fn build(cfg: &Config, selected: &[&Entry], auto: bool) -> Value {
     let balancer = auto && selected.len() > 1;
@@ -178,6 +208,11 @@ pub fn build(cfg: &Config, selected: &[&Entry], auto: bool) -> Value {
 
     let r = &cfg.routing;
     let mut rules: Vec<Value> = Vec::new();
+    if cfg.tun {
+        // DNS системы приходит в адаптер на TUN_DNS:53 — отвечает DNS самого Xray.
+        outbounds.push(json!({ "tag": "dns-out", "protocol": "dns" }));
+        rules.push(json!({ "type": "field", "inboundTag": ["tun"], "port": "53", "outboundTag": "dns-out" }));
+    }
     let (bd, bi) = split_rules(&r.block);
     rules.extend(rule("block", bd, bi, balancer));
     if r.ads_block {
@@ -195,13 +230,18 @@ pub fn build(cfg: &Config, selected: &[&Entry], auto: bool) -> Value {
     rules.push(if balancer { json!({ "type": "field", "network": "tcp,udp", "balancerTag": AUTO }) } else { json!({ "type": "field", "network": "tcp,udp", "outboundTag": "proxy" }) });
 
     let mut routing = json!({ "domainStrategy": if r.ru_direct { "IPIfNonMatch" } else { "AsIs" }, "rules": rules });
+    let sniffing = json!({ "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true });
+    let mut inbounds = vec![json!({
+        "tag": "in", "listen": "127.0.0.1", "port": cfg.port, "protocol": "mixed",
+        "settings": { "udp": true },
+        "sniffing": sniffing
+    })];
+    if cfg.tun {
+        inbounds.push(tun_inbound(&sniffing));
+    }
     let mut cfgv = json!({
         "log": { "loglevel": "warning" },
-        "inbounds": [{
-            "tag": "in", "listen": "127.0.0.1", "port": cfg.port, "protocol": "mixed",
-            "settings": { "udp": true },
-            "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
-        }],
+        "inbounds": inbounds,
         "outbounds": outbounds,
     });
     if r.ru_direct {
@@ -214,6 +254,9 @@ pub fn build(cfg: &Config, selected: &[&Entry], auto: bool) -> Value {
             ],
             "queryStrategy": "UseIPv4"
         });
+    } else if cfg.tun {
+        // В TUN DNS системы отвечает Xray — ему нужны свои серверы, иначе петля через адаптер.
+        cfgv["dns"] = json!({ "servers": ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"], "queryStrategy": "UseIPv4" });
     }
     if balancer {
         routing["balancers"] = json!([{ "tag": AUTO, "selector": ["p"], "strategy": { "type": "leastPing" }, "fallbackTag": "p0" }]);
@@ -287,6 +330,8 @@ pub struct Status {
     pub server: String,
     pub error: Option<String>,
     pub uptime: u64,
+    /// Запущен с TUN.
+    pub tun: bool,
 }
 
 pub struct Xray {
@@ -297,6 +342,7 @@ pub struct Xray {
     port: u16,
     server: String,
     started: Instant,
+    tun: bool,
 }
 
 const LOG_CAP: usize = 300;
@@ -314,6 +360,14 @@ impl Xray {
             ));
         }
         let (sel, auto, label) = select(cfg)?;
+        if cfg.tun {
+            if !dir.join("wintun.dll").is_file() {
+                return Err(crate::tr!("для TUN нужен wintun.dll рядом с xray.exe — пересоберите приложение (npm run sync-xray)", "TUN needs wintun.dll next to xray.exe — rebuild the app (npm run sync-xray)"));
+            }
+            if !crate::winapi::is_admin() {
+                return Err(crate::tr!("режим TUN требует прав администратора", "TUN mode needs administrator rights"));
+            }
+        }
         let conf = build(cfg, &sel, auto);
         std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
         let path = work.join("xray.json");
@@ -390,12 +444,12 @@ impl Xray {
                 Some(None) => {}
             }
         });
-        Ok(Xray { child, log, error, alive, port: cfg.port, server: label, started: Instant::now() })
+        Ok(Xray { child, log, error, alive, port: cfg.port, server: label, started: Instant::now(), tun: cfg.tun })
     }
 
     pub fn status(&self) -> Status {
         let alive = self.alive.load(Ordering::SeqCst);
-        Status { running: alive, ready: alive, port: self.port, server: self.server.clone(), error: self.error.lock().unwrap().clone(), uptime: self.started.elapsed().as_secs() }
+        Status { running: alive, ready: alive, port: self.port, server: self.server.clone(), error: self.error.lock().unwrap().clone(), uptime: self.started.elapsed().as_secs(), tun: self.tun }
     }
 
     pub fn log(&self) -> Vec<String> {
@@ -697,6 +751,51 @@ mod tests {
         assert_eq!(v["routing"]["balancers"][0]["strategy"]["type"], "leastPing");
         assert_eq!(v["routing"]["rules"].as_array().unwrap().last().unwrap()["balancerTag"], AUTO);
         assert!(v["observatory"]["subjectSelector"] == json!(["p"]));
+    }
+
+    #[test]
+    fn config_tun() {
+        let mut c = cfg_with(&[&format!("vless://{U}@a.ex:443?security=tls#A")]);
+        c.selected = c.servers[0].id.clone();
+        let built = |c: &Config| {
+            let (sel, auto, _) = select(c).unwrap();
+            build(c, &sel, auto)
+        };
+        // Без TUN — один вход, без выхода dns.
+        let v = built(&c);
+        assert_eq!(v["inbounds"].as_array().unwrap().len(), 1);
+        assert!(!v["outbounds"].as_array().unwrap().iter().any(|o| o["tag"] == "dns-out"));
+        c.tun = true;
+        let v = built(&c);
+        let tun = &v["inbounds"][1];
+        assert_eq!((tun["protocol"].as_str(), tun["tag"].as_str()), (Some("tun"), Some("tun")));
+        assert_eq!(tun["settings"]["autoSystemRoutingTable"], json!(["0.0.0.0/0"]));
+        assert_eq!(tun["settings"]["dns"], json!([TUN_DNS]));
+        // DNS из адаптера — первым правилом, в выход dns.
+        let r0 = &v["routing"]["rules"][0];
+        assert_eq!((r0["inboundTag"][0].as_str(), r0["outboundTag"].as_str()), (Some("tun"), Some("dns-out")));
+        // Свои серверы DNS есть и без «RU напрямую».
+        c.routing.ru_direct = false;
+        let v = built(&c);
+        assert!(v["dns"]["servers"].as_array().is_some_and(|s| !s.is_empty()));
+    }
+
+    /// Xray принимает конфиг с TUN (`run -test` только разбирает его, адаптер не создаётся):
+    /// `cargo test tun_config_accepted -- --ignored`.
+    #[test]
+    #[ignore]
+    fn tun_config_accepted() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("xray");
+        let mut c = cfg_with(&[&format!("vless://{U}@a.ex:443?type=ws&security=tls&sni=a.ex#A"), &format!("vless://{U}@b.ex:443?security=tls#B")]);
+        c.tun = true;
+        for ru in [true, false] {
+            c.routing.ru_direct = ru;
+            let (sel, auto, _) = select(&c).unwrap();
+            let path = std::env::temp_dir().join(format!("db-tun-test-{ru}.json"));
+            std::fs::write(&path, serde_json::to_vec_pretty(&build(&c, &sel, auto)).unwrap()).unwrap();
+            check_config(&dir, &path).unwrap();
+            let _ = std::fs::remove_file(&path);
+        }
     }
 
     #[test]

@@ -1209,6 +1209,7 @@ struct XrayStatus {
     selected: String,
     routing: xray::Routing,
     fragment: bool,
+    tun: bool,
     enabled: bool,
     subs: Vec<xray::Sub>,
     servers: Vec<XrayServerView>,
@@ -1251,6 +1252,7 @@ fn xray_status_of(state: &AppState) -> XrayStatus {
         selected: c.selected,
         routing: c.routing,
         fragment: c.fragment,
+        tun: c.tun,
         enabled: c.enabled,
         subs: c.subs,
         pings: state.xray_pings.lock().unwrap().clone(),
@@ -1382,6 +1384,20 @@ fn xray_set(state: State<AppState>, port: u16, selected: String, routing: xray::
     cfg.routing = xray::Routing { direct: clean(routing.direct), proxy: clean(routing.proxy), block: clean(routing.block), ..routing };
     cfg.fragment = fragment;
     state.xray_save(cfg)?;
+    Ok(xray_status_of(&state))
+}
+
+/// Режим TUN: весь трафик ПК через Xray. Работающий Xray перезапускается.
+#[tauri::command(async)]
+fn xray_set_tun(app: AppHandle, state: State<AppState>, on: bool) -> R<XrayStatus> {
+    if on && !winapi::is_admin() {
+        return Err(tr!("режим TUN требует прав администратора", "TUN mode needs administrator rights"));
+    }
+    let mut cfg = state.settings.lock().unwrap().xray.clone();
+    cfg.tun = on;
+    let r = state.xray_save(cfg);
+    refresh_tray(&app);
+    r?;
     Ok(xray_status_of(&state))
 }
 
@@ -2028,8 +2044,8 @@ fn refresh_tray(app: &AppHandle) {
     if proxy_on {
         tip.push(tr!("прокси", "proxy"));
     }
-    if state.xray.lock().unwrap().is_some() {
-        tip.push("Xray".into());
+    if let Some(x) = state.xray.lock().unwrap().as_ref() {
+        tip.push(if x.status().tun { "Xray (TUN)".into() } else { "Xray".into() });
     }
     if state.tor.lock().unwrap().is_some() {
         tip.push("Tor".into());
@@ -2702,6 +2718,7 @@ pub fn run() {
             xray_test,
             xray_speed,
             xray_speed_stop,
+            xray_set_tun,
             xray_log,
             xray_set_domains,
             sni_defaults,

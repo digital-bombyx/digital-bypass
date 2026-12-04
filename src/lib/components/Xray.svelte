@@ -9,7 +9,7 @@
   import { api, on, type XrayStatus, type XrayRouting, type TorScope } from "$lib/api";
   import { app, act, toast } from "$lib/state.svelte";
   import { t, locale } from "$lib/i18n.svelte";
-  import { Copy, Plus, RefreshCw, Trash2, Gauge, Route, Globe, MonitorCog, ScrollText, Link, Download, Square } from "@lucide/svelte";
+  import { Copy, Plus, RefreshCw, Trash2, Gauge, Route, Globe, MonitorCog, ScrollText, Link, Download, Square, Network } from "@lucide/svelte";
 
   let st = $state<XrayStatus | null>(null);
   let addText = $state("");
@@ -119,6 +119,11 @@
     }
     speedRun = false;
   }
+  async function setTun(on: boolean) {
+    const r = await act(() => api.xraySetTun(on), on ? t("Режим TUN включён", "TUN mode is on") : t("Режим TUN выключен", "TUN mode is off"));
+    if (r) sync(r);
+    else await load();
+  }
   async function addCatalog(c: CatalogSub) {
     catalogAdding = c.id;
     try {
@@ -208,7 +213,7 @@
       <PowerButton on={running} disabled={app.busy || !st.available || !st.servers.length} onclick={toggle} />
       <div class="state-line mono">
         {#if app.busy}<span class="muted">{t("подождите…", "please wait…")}</span>
-        {:else if running}<span class="on">● SOCKS5/HTTP 127.0.0.1:{st.status.port}</span>
+        {:else if running}<span class="on">● {st.status.tun ? "TUN · " : ""}SOCKS5/HTTP 127.0.0.1:{st.status.port}</span>
         {:else if !st.servers.length}<span class="faint">○ {t("добавьте сервер или подписку", "add a server or a subscription")}</span>
         {:else}<span class="faint">○ {t("выключен", "off")}</span>{/if}
       </div>
@@ -220,6 +225,22 @@
         <div class="actions"><button class="btn sm" onclick={() => copy(`127.0.0.1:${st!.status.port}`, t("Адрес скопирован", "Address copied"))}><Copy size={12} /> SOCKS5/HTTP</button></div>
       {/if}
       {#if st.status.error}<div class="err mono">{st.status.error}</div>{/if}
+    </section>
+
+    <section class="card block">
+      <div class="opt">
+        <div>
+          <div class="label sub2"><Network size={11} /> {t("режим tun", "tun mode")}</div>
+          <div class="hint faint mono">
+            {t(
+              "Весь трафик ПК — TCP и UDP, игры и программы без поддержки прокси — идёт через Xray по правилам маршрутизации: российские сайты и локальная сеть остаются напрямую. Работает через виртуальный адаптер Wintun. Для игр нужен сервер с UDP (VLESS, Trojan) и низкой задержкой.",
+              "All PC traffic — TCP and UDP, games and apps without proxy support — goes through Xray by the routing rules: Russian sites and the local network stay direct. Works through a Wintun virtual adapter. Games need a server with UDP (VLESS, Trojan) and low latency.",
+            )}
+            {#if !app.ov?.admin}<span class="warn"> {t("Нужны права администратора.", "Needs administrator rights.")}</span>{/if}
+          </div>
+        </div>
+        <Switch checked={st.tun} disabled={app.busy || !app.ov?.admin} onchange={setTun} />
+      </div>
     </section>
 
     <section class="card block">
@@ -566,6 +587,9 @@
   }
   .ms.bad {
     color: var(--danger-text);
+  }
+  .warn {
+    color: var(--warn);
   }
   .kind {
     min-width: 28px;

@@ -15,6 +15,8 @@ zapret2 в один клик, прокси-обходчик без прав ад
 ![Svelte](https://img.shields.io/badge/Svelte-5-58a6ff?style=flat&labelColor=0f1216)
 ![License](https://img.shields.io/badge/license-GPL--3.0-58a6ff?style=flat&labelColor=0f1216)
 [![Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-d97757?style=flat&labelColor=0f1216)](https://claude.com/claude-code)
+[![Telegram](https://img.shields.io/badge/Telegram-канал-26A5E4?style=flat&labelColor=0f1216&logo=telegram)](https://t.me/digital_bypass)
+[![Chat](https://img.shields.io/badge/Telegram-чат-26A5E4?style=flat&labelColor=0f1216&logo=telegram)](https://t.me/digital_bypass_chat)
 
 </div>
 
@@ -100,6 +102,7 @@ https://github.com/user-attachments/assets/5298f432-b7dd-4a0d-b7e6-1d6b9afa2764
 - **Задержка** — настоящий запрос через каждый сервер; режим «Авто: самый быстрый» сам переключается при падении сервера.
 - **Нарезка ClientHello к серверу** — если сам сервер режут по SNI.
 - SOCKS5/HTTP на `127.0.0.1:10820` (порт меняется); прокси-обходчик отправляет через Xray выбранные домены, списки zapret или весь трафик.
+- **Режим TUN** — весь трафик ПК через Xray, включая UDP, игры и программы без поддержки прокси. Встроенный TUN-вход Xray-core и адаптер [Wintun](https://www.wintun.net/): маршруты и защита от утечек DNS настраиваются сами, российские сайты и локальная сеть остаются напрямую. Нужны права администратора.
 
 ### 🩺 Проверка
 
@@ -161,6 +164,13 @@ npm run tauri build
 
 Релизы собирает GitHub Actions ([`release.yml`](.github/workflows/release.yml)) при пуше тега `vX.Y.Z`, описание берётся из [CHANGELOG.md](CHANGELOG.md).
 
+## 💬 Новости и обсуждение
+
+- **Канал** [@digital_bypass](https://t.me/digital_bypass) — новые версии и что в них изменилось.
+- **Чат** [@digital_bypass_chat](https://t.me/digital_bypass_chat) — вопросы, идеи и помощь с настройкой.
+
+Ошибки и предложения можно оставить и в [Issues](https://github.com/digital-bombyx/digital-bypass/issues).
+
 ## 🙏 Благодарности
 
 - **[bol-van](https://github.com/bol-van)** — [zapret](https://github.com/bol-van/zapret) и [zapret2](https://github.com/bol-van/zapret2): движок `winws` / `winws2` и Lua-библиотеки.
@@ -170,7 +180,8 @@ npm run tauri build
 - **[basil00/WinDivert](https://github.com/basil00/WinDivert)** — драйвер перехвата пакетов.
 - **[hyperion-cs/dpi-checkers](https://github.com/hyperion-cs/dpi-checkers)** — цели для DPI-теста «16-20 КБ».
 - **[Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)** (MIT) — модуль Telegram портирован с него, скрипт Worker и список CF-доменов взяты оттуда.
-- **[XTLS/Xray-core](https://github.com/XTLS/Xray-core)** (MPL-2.0) — ядро вкладки Xray, базы geoip/geosite из того же релиза. Разбор ссылок сверен с [v2rayN](https://github.com/2dust/v2rayN).
+- **[XTLS/Xray-core](https://github.com/XTLS/Xray-core)** (MPL-2.0) — ядро вкладки Xray, базы geoip/geosite из того же релиза.
+- **[Wintun](https://www.wintun.net/)** (WireGuard LLC) — виртуальный адаптер для режима TUN, `wintun.dll` из того же архива Xray, без изменений (лицензия — `LICENSE-Wintun` в папке xray). Разбор ссылок сверен с [v2rayN](https://github.com/2dust/v2rayN).
 - **[Twemoji](https://github.com/twitter/twemoji)** (CC-BY 4.0) через [country-flag-emoji-polyfill](https://github.com/talkjs/country-flag-emoji-polyfill) (MIT) — флаги стран в названиях серверов: в Windows своих нет.
 - **[The Tor Project](https://www.torproject.org/)** — tor и lyrebird (Tor Expert Bundle, BSD-3-Clause и др., тексты лицензий — в папке `tor\docs`).
 - **[scriptzteam/Tor-Bridges-Collector-v2](https://github.com/scriptzteam/Tor-Bridges-Collector-v2), [OnionHop-Bridges-Collector](https://github.com/center2055/OnionHop-Bridges-Collector), [javadz501/Tor-Bridges-Collector](https://github.com/javadz501/Tor-Bridges-Collector), [igareck/vpn-configs-for-russia](https://github.com/igareck/vpn-configs-for-russia)** — списки мостов для поиска; настройки Snowflake и часть мостов — из API Tor Project (moat).
