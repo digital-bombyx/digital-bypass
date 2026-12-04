@@ -488,7 +488,8 @@ pub fn redact(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
     while i < b.len() {
-        if i + 36 <= b.len() && is_uuid(&s[i..i + 36]) {
+        // `get`, а не срез: конец может прийтись внутрь буквы (русские сообщения Windows в журнале TUN).
+        if s.get(i..i + 36).is_some_and(is_uuid) {
             out.push_str("<uuid>");
             i += 36;
         } else {
@@ -815,6 +816,10 @@ mod tests {
         assert!(sub_due(&s, 13 * 3600));
         assert!(!sub_due(&Sub { updated: 3600, ..s }, 4 * 3600));
         assert_eq!(redact(&format!("x {U} y")), "x <uuid> y");
+        // Многобайтовые буквы рядом: срез по 36 байтам попадал внутрь «Э» — паника.
+        let ru = "[Warning] tun: не удалось задать метрику интерфейса: Элемент не найден.";
+        assert_eq!(redact(ru), ru);
+        assert_eq!(redact(&format!("Э{U}Э")), "Э<uuid>Э");
     }
 
     #[test]
