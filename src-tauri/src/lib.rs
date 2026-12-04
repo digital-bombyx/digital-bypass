@@ -1756,11 +1756,7 @@ fn tg_regen_secret(state: State<AppState>) -> R<TgStatus> {
 #[tauri::command(async)]
 fn tg_open_link(state: State<AppState>) -> R<()> {
     let link = tg_status_of(&state).link;
-    std::process::Command::new(util::system32("rundll32.exe"))
-        .args(["url.dll,FileProtocolHandler", &link])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    util::spawn_detached(util::system32("rundll32.exe"), &["url.dll,FileProtocolHandler", &link]).map_err(|e| e.to_string())
 }
 
 /// IPv4-адреса ПК в локальной сети — их указывают на телефоне при раздаче.
@@ -1854,7 +1850,7 @@ fn settings_export(state: State<AppState>, secrets: bool) -> R<String> {
     let name = if secrets { format!("digital-bypass-settings-{date}-with-secrets.json") } else { format!("digital-bypass-settings-{date}.json") };
     let path = downloads_dir().join(name);
     std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())?;
-    let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", path.display())).spawn();
+    let _ = util::spawn_detached("explorer.exe", &[&format!("/select,{}", path.display())]);
     Ok(path.display().to_string())
 }
 
@@ -1913,7 +1909,7 @@ fn open_path(path: String) -> R<()> {
     if !p.exists() {
         return Err(tr!("путь не найден", "path not found"));
     }
-    std::process::Command::new("explorer.exe").arg(p).spawn().map(|_| ()).map_err(|e| e.to_string())
+    util::spawn_detached("explorer.exe", &[&path]).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2397,6 +2393,9 @@ fn on_tray_menu(app: &AppHandle, id: &str) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    util::log_panics();
+    #[cfg(windows)]
+    util::kill_children_on_exit();
     let start_in_tray = std::env::args().any(|a| a == "--tray");
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))

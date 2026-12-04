@@ -8,6 +8,64 @@ use std::os::windows::process::CommandExt;
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Команда без консольного окна.
+/// Поместить само приложение в Job Object, который при закрытии завершает всех
+/// участников. Запущенные нами xray, tor, lyrebird, winws2 попадают в него сами
+/// (дочерние процессы наследуют задание): если приложение упадёт, Windows их
+/// завершит — иначе, например, xray в режиме TUN продолжал бы держать весь
+/// интернет ПК. Кому надо пережить приложение (проводник, ссылки), запускаются
+/// через `detached`.
+#[cfg(windows)]
+pub fn kill_children_on_exit() {
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        let ok = SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32);
+        if ok != 0 {
+            // Дескриптор не закрываем: его закроет Windows при завершении процесса.
+            AssignProcessToJobObject(job, GetCurrentProcess());
+        }
+    }
+}
+
+/// Запустить процесс, который должен пережить приложение (проводник, обработчик
+/// ссылок): вне Job Object из `kill_children_on_exit`. Если внешнее задание
+/// (например, планировщика при автозапуске) выход не разрешает — запуск как обычно.
+pub fn spawn_detached(program: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> std::io::Result<()> {
+    let mut cmd = Command::new(program.as_ref());
+    cmd.args(args);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0100_0000); // CREATE_BREAKAWAY_FROM_JOB
+    match cmd.spawn() {
+        Ok(_) => Ok(()),
+        Err(_) => Command::new(program).args(args).spawn().map(|_| ()),
+    }
+}
+
+/// Паника в release (panic = abort) закрывает приложение молча — пишем
+/// причину и место в `%LOCALAPPDATA%\dev.digitalbombyx.digitalbypass\crash.log`.
+pub fn log_panics() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let dir = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("dev.digitalbombyx.digitalbypass");
+        let _ = std::fs::create_dir_all(&dir);
+        let line = format!("{} v{} {}: {info}\n", now_secs(), env!("CARGO_PKG_VERSION"), std::thread::current().name().unwrap_or("?"));
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
+            use std::io::Write;
+            let _ = f.write_all(line.as_bytes());
+        }
+        prev(info);
+    }));
+}
+
 pub fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(program);
     #[cfg(windows)]
