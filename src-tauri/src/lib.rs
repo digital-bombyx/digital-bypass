@@ -1835,13 +1835,18 @@ fn theme_is_light(theme: &str) -> bool {
     }
 }
 
-/// Фон и тема окна под выбранную тему: иначе при открытии на миг виден чёрный фон.
+/// Фон окна под выбранную тему: иначе при открытии на миг виден чёрный фон.
+/// Только не из главного потока: вызов ждёт ответа от цикла событий, и до его
+/// запуска (при старте) окно повисало «Не отвечает». Своей рамки у окна нет,
+/// поэтому системную тему окна не трогаем.
 fn apply_window_theme(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("main") else { return };
-    let light = theme_is_light(&app.state::<AppState>().settings.lock().unwrap().theme);
-    let (c, t) = if light { (tauri::window::Color(0xf3, 0xf4, 0xf6, 0xff), tauri::Theme::Light) } else { (tauri::window::Color(0, 0, 0, 0xff), tauri::Theme::Dark) };
-    let _ = w.set_background_color(Some(c));
-    let _ = w.set_theme(Some(t));
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(w) = app.get_webview_window("main") else { return };
+        let light = theme_is_light(&app.state::<AppState>().settings.lock().unwrap().theme);
+        let c = if light { tauri::window::Color(0xf3, 0xf4, 0xf6, 0xff) } else { tauri::window::Color(0, 0, 0, 0xff) };
+        let _ = w.set_background_color(Some(c));
+    });
 }
 
 #[tauri::command(async)]
