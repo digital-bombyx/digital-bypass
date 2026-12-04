@@ -320,6 +320,8 @@ struct Overview {
     autostart: bool,
     close_to_tray: bool,
     fallback_notify: bool,
+    /// Версия самого приложения (блок «О программе»).
+    app_version: &'static str,
     test_timeout: u32,
     test_parallel: usize,
     testing: bool,
@@ -353,6 +355,7 @@ fn overview_of(state: &AppState) -> Overview {
         autostart: autostart::is_enabled(),
         close_to_tray: s.close_to_tray,
         fallback_notify: s.fallback_notify,
+        app_version: env!("CARGO_PKG_VERSION"),
         test_timeout: s.test_timeout,
         test_parallel: s.test_parallel,
         testing: state.testing.load(Ordering::SeqCst),
@@ -1826,6 +1829,27 @@ fn set_close_to_tray(state: State<AppState>, enabled: bool) {
     state.update(|s| s.close_to_tray = enabled);
 }
 
+/// Ссылки, которые интерфейс может открыть в браузере или в Telegram.
+const OPEN_URLS: &[&str] = &[
+    "https://github.com/digital-bombyx/digital-bypass",
+    "https://digital-bypass.site",
+    "https://t.me/digital_bypass",
+    "https://t.me/digital_bypass_chat",
+];
+
+/// Открыть ссылку из «О программе» — только из списка `OPEN_URLS` (и их подстраниц).
+fn url_allowed(url: &str) -> bool {
+    OPEN_URLS.iter().any(|u| url == *u || url.starts_with(&format!("{u}/"))) && !url.chars().any(|c| c.is_whitespace() || c == '"')
+}
+
+#[tauri::command(async)]
+fn open_url(url: String) -> R<()> {
+    if !url_allowed(&url) {
+        return Err(tr!("эту ссылку открыть нельзя", "this link can't be opened"));
+    }
+    util::spawn_detached(util::system32("rundll32.exe"), &["url.dll,FileProtocolHandler", &url]).map_err(|e| e.to_string())
+}
+
 #[tauri::command(async)]
 fn set_fallback_notify(state: State<AppState>, enabled: bool) {
     state.update(|s| s.fallback_notify = enabled);
@@ -2727,6 +2751,7 @@ pub fn run() {
             set_autostart,
             set_close_to_tray,
             set_fallback_notify,
+            open_url,
             settings_export,
             settings_import,
             set_language,
@@ -2764,7 +2789,19 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::tray_family;
+    use super::{tray_family, url_allowed};
+
+    #[test]
+    fn open_url_allowlist() {
+        assert!(url_allowed("https://t.me/digital_bypass"));
+        assert!(url_allowed("https://github.com/digital-bombyx/digital-bypass/releases"));
+        // Похожие, но чужие адреса и попытки подставить аргументы — нет.
+        assert!(!url_allowed("https://t.me/digital_bypass_evil"));
+        assert!(!url_allowed("https://github.com/digital-bombyx/digital-bypass-fake"));
+        assert!(!url_allowed("https://digital-bypass.site.evil.com"));
+        assert!(!url_allowed("https://t.me/digital_bypass/x \"&calc"));
+        assert!(!url_allowed("file:///C:/Windows/System32/calc.exe"));
+    }
 
     /// Показать уведомление с кнопками (то же, что при сбое сайта):
     /// `cargo test live_toast -- --ignored --nocapture`.

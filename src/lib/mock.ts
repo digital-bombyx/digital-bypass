@@ -20,6 +20,7 @@ const state: any = {
   windivert_hidden: false,
   autostart: false,
   fallback_notify: true,
+  app_version: "0.2.2",
   close_to_tray: true,
   test_timeout: 4,
   test_parallel: 16,
@@ -563,6 +564,9 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       return;
     case "set_close_to_tray":
       state.close_to_tray = args.enabled;
+      return;
+    case "open_url":
+      window.open(args.url, "_blank");
       return;
     case "set_fallback_notify":
       state.fallback_notify = args.enabled;

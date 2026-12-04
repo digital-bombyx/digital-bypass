@@ -36,6 +36,7 @@ export type Overview = {
   autostart: boolean;
   close_to_tray: boolean;
   fallback_notify: boolean;
+  app_version: string;
   test_timeout: number;
   test_parallel: number;
   testing: boolean;
@@ -399,6 +400,7 @@ export const api = {
   logTail: () => invoke<string[]>("log_tail"),
   setZapretDir: (path: string) => invoke<Overview>("set_zapret_dir", { path }),
   setFallbackNotify: (enabled: boolean) => invoke<void>("set_fallback_notify", { enabled }),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
   settingsExport: (secrets: boolean) => invoke<string>("settings_export", { secrets }),
   settingsImport: (text: string) => invoke<void>("settings_import", { text }),
   selectStrategy: (file: string) => invoke<void>("select_strategy", { file }),

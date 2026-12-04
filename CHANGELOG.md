@@ -9,6 +9,7 @@
 ### Что нового
 
 - **Xray: режим TUN** ([#1](https://github.com/digital-bombyx/digital-bypass/issues/1)). Весь трафик ПК — TCP и UDP, игры и программы без поддержки прокси — идёт через Xray по его правилам: российские сайты и локальная сеть напрямую. Встроенный TUN-вход Xray-core и адаптер Wintun (`wintun.dll` из того же официального архива Xray); маршруты, привязка собственных соединений Xray к основному интерфейсу и защита от утечек DNS настраиваются сами. Переключатель «режим tun» на вкладке Xray, нужны права администратора.
+- **Блок «О программе» в Settings** ([#2](https://github.com/digital-bombyx/digital-bypass/issues/2)): версия приложения и кнопки GitHub, сайт, канал и чат — открываются в браузере или в Telegram.
 - **Канал и чат в Telegram**: [@digital_bypass](https://t.me/digital_bypass) — обновления, [@digital_bypass_chat](https://t.me/digital_bypass_chat) — обсуждение.
 
 ### Исправлено
