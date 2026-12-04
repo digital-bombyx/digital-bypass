@@ -60,7 +60,7 @@
     border-color: var(--border-strong);
   }
   .power.on .core {
-    color: #06121f;
+    color: var(--on-accent);
     background: var(--accent);
     border-color: var(--accent);
   }

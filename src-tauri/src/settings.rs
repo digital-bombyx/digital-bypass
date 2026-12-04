@@ -17,6 +17,8 @@ pub struct Settings {
     pub hosts_custom: Vec<crate::hosts::Entry>,
     /// ru | en
     pub language: String,
+    /// dark | light | system
+    pub theme: String,
     /// Локальный прокси-обходчик.
     pub proxy: crate::proxy::Config,
     /// Прокси был включён при выходе — включить при старте.
@@ -77,6 +79,7 @@ impl Default for Settings {
             test_parallel: 8,
             hosts_custom: vec![],
             language: "ru".into(),
+            theme: "dark".into(),
             proxy: Default::default(),
             proxy_enabled: false,
             proxy_prev: None,

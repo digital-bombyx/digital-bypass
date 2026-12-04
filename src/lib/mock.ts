@@ -21,6 +21,7 @@ const state: any = {
   autostart: false,
   fallback_notify: true,
   app_version: "0.2.2",
+  theme: new URLSearchParams(location.search).get("theme") ?? "dark",
   close_to_tray: true,
   test_timeout: 4,
   test_parallel: 16,
@@ -564,6 +565,9 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       return;
     case "set_close_to_tray":
       state.close_to_tray = args.enabled;
+      return;
+    case "set_theme":
+      state.theme = args.theme;
       return;
     case "open_url":
       window.open(args.url, "_blank");

@@ -15,11 +15,22 @@ export function toast(text: string, kind: "error" | "ok" = "error") {
   toastTimer = setTimeout(() => (app.toast = null), kind === "error" ? 6000 : 2500);
 }
 
+export type Theme = "dark" | "light" | "system";
+
+/** Тема на <html> и в localStorage (оттуда её берёт app.html до первой отрисовки). */
+export function applyTheme(theme: Theme) {
+  document.documentElement.dataset.theme = theme;
+  try {
+    localStorage.setItem("theme", theme);
+  } catch {}
+}
+
 export async function refresh() {
   try {
     app.ov = await api.overview();
     i18n.lang = app.ov.language;
     document.documentElement.lang = app.ov.language;
+    applyTheme(app.ov.theme);
   } catch (e) {
     toast(String(e));
   }

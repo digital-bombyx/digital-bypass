@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "$lib/api";
-  import { app, act, toast } from "$lib/state.svelte";
+  import { app, act, toast, applyTheme, type Theme } from "$lib/state.svelte";
   import Switch from "./Switch.svelte";
   import Segmented from "./Segmented.svelte";
   import NetRules from "./NetRules.svelte";
@@ -92,6 +92,25 @@
         options={[
           { value: "ru", label: "Русский" },
           { value: "en", label: "English" },
+        ]} />
+    </div>
+    <div class="line">
+      <div>
+        <div class="t">{t("Тема", "Theme")}</div>
+        <div class="hint faint mono">{t("«как в системе» следует за темой приложений Windows", "“system” follows the Windows app theme")}</div>
+      </div>
+      <Segmented
+        small
+        value={ov.theme}
+        onchange={(th: Theme) => {
+          applyTheme(th);
+          if (app.ov) app.ov.theme = th;
+          api.setTheme(th).catch((e) => toast(String(e)));
+        }}
+        options={[
+          { value: "dark", label: t("Тёмная", "Dark") },
+          { value: "light", label: t("Светлая", "Light") },
+          { value: "system", label: t("Как в системе", "System") },
         ]} />
     </div>
     <div class="line">

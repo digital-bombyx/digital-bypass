@@ -1846,7 +1846,7 @@ pub struct SystemProxy {
 
 const INET: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 
-mod reg {
+pub(crate) mod reg {
     use windows_sys::Win32::System::Registry::{
         RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD,
         RRF_RT_REG_SZ,

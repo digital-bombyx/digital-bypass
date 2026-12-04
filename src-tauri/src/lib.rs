@@ -326,6 +326,7 @@ struct Overview {
     test_parallel: usize,
     testing: bool,
     language: String,
+    theme: String,
     /// bundled — встроенная сборка; custom — своя папка из настроек; found — найдена на диске.
     dir_source: &'static str,
     bundled_version: Option<String>,
@@ -369,6 +370,7 @@ fn overview_of(state: &AppState) -> Overview {
         addons: s.addons.clone(),
         windivert_hidden: dir_hidden(state),
         language: state.settings.lock().unwrap().language.clone(),
+        theme: state.settings.lock().unwrap().theme.clone(),
     }
 }
 
@@ -1824,6 +1826,34 @@ fn set_language(app: AppHandle, state: State<AppState>, lang: String) {
     refresh_tray(&app);
 }
 
+/// Светлая ли тема: своя или, для «как в системе», тема приложений Windows.
+fn theme_is_light(theme: &str) -> bool {
+    match theme {
+        "light" => true,
+        "system" => proxy::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(1),
+        _ => false,
+    }
+}
+
+/// Фон и тема окна под выбранную тему: иначе при открытии на миг виден чёрный фон.
+fn apply_window_theme(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    let light = theme_is_light(&app.state::<AppState>().settings.lock().unwrap().theme);
+    let (c, t) = if light { (tauri::window::Color(0xf3, 0xf4, 0xf6, 0xff), tauri::Theme::Light) } else { (tauri::window::Color(0, 0, 0, 0xff), tauri::Theme::Dark) };
+    let _ = w.set_background_color(Some(c));
+    let _ = w.set_theme(Some(t));
+}
+
+#[tauri::command(async)]
+fn set_theme(app: AppHandle, state: State<AppState>, theme: String) -> R<()> {
+    if !["dark", "light", "system"].contains(&theme.as_str()) {
+        return Err(tr!("неизвестная тема", "unknown theme"));
+    }
+    state.update(|s| s.theme = theme);
+    apply_window_theme(&app);
+    Ok(())
+}
+
 #[tauri::command(async)]
 fn set_close_to_tray(state: State<AppState>, enabled: bool) {
     state.update(|s| s.close_to_tray = enabled);
@@ -2091,6 +2121,7 @@ const UI_ZOOM: f64 = 1.1;
 
 fn restore_geometry(app: &AppHandle, w: &tauri::WebviewWindow) {
     let _ = w.set_zoom(UI_ZOOM);
+    apply_window_theme(app);
     let Some(g) = app.state::<AppState>().settings.lock().unwrap().window else { return };
     let monitors: Vec<(i32, i32, u32, u32)> = w
         .available_monitors()
@@ -2752,6 +2783,7 @@ pub fn run() {
             set_close_to_tray,
             set_fallback_notify,
             open_url,
+            set_theme,
             settings_export,
             settings_import,
             set_language,

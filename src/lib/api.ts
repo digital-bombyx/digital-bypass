@@ -37,6 +37,7 @@ export type Overview = {
   close_to_tray: boolean;
   fallback_notify: boolean;
   app_version: string;
+  theme: "dark" | "light" | "system";
   test_timeout: number;
   test_parallel: number;
   testing: boolean;
@@ -401,6 +402,7 @@ export const api = {
   setZapretDir: (path: string) => invoke<Overview>("set_zapret_dir", { path }),
   setFallbackNotify: (enabled: boolean) => invoke<void>("set_fallback_notify", { enabled }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
+  setTheme: (theme: "dark" | "light" | "system") => invoke<void>("set_theme", { theme }),
   settingsExport: (secrets: boolean) => invoke<string>("settings_export", { secrets }),
   settingsImport: (text: string) => invoke<void>("settings_import", { text }),
   selectStrategy: (file: string) => invoke<void>("select_strategy", { file }),

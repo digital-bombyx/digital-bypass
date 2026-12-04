@@ -46,6 +46,9 @@
   --danger-line: rgba(229, 83, 75, 0.45);
   --warn: #d29922;
   --warn-soft: rgba(210, 153, 34, 0.1);
+  /* Синяя кнопка: фон при наведении и текст на акценте. */
+  --accent-hover: #79b8ff;
+  --on-accent: #06121f;
   /* Алиасы для компонентов, унаследованных от Zapret2-RustGUI. */
   --amber: var(--accent);
   --amber-2: var(--accent-2);
@@ -62,6 +65,74 @@
   --mono: "Twemoji Country Flags", "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
   --sans: "Twemoji Country Flags", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color-scheme: dark;
+}
+
+/* Светлая тема: data-theme на <html> (Settings → «Тема»; ставится до отрисовки
+   из localStorage в app.html). «Как в системе» — по prefers-color-scheme.
+   Контраст текста на #ffffff: text ~15:1, muted ~7.5:1, faint ~5:1. */
+:root[data-theme="light"] {
+  --bg: #f3f4f6;
+  --bg-2: #ffffff;
+  --panel: #f6f8fa;
+  --panel-2: #eef1f4;
+  --panel-3: #e2e6eb;
+  --border: #d0d7de;
+  --border-soft: #e4e8ec;
+  --border-strong: #b4bdc7;
+  --card-border: #d0d7de;
+  --text: #1f2328;
+  --muted: #4a5360;
+  --faint: #66707d;
+  --accent: #0969da;
+  --accent-2: #0550ae;
+  --accent-soft: rgba(9, 105, 218, 0.1);
+  --accent-line: rgba(9, 105, 218, 0.4);
+  --accent-hover: #0860c7;
+  --on-accent: #ffffff;
+  --ok: #1a7f37;
+  --ok-2: #116329;
+  --ok-soft: rgba(26, 127, 55, 0.1);
+  --danger: #cf222e;
+  --danger-text: #c11f2a;
+  --danger-soft: rgba(207, 34, 46, 0.08);
+  --danger-line: rgba(207, 34, 46, 0.4);
+  --warn: #9a6700;
+  --warn-soft: rgba(154, 103, 0, 0.1);
+  --olive: #1a7f37;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] {
+    --bg: #f3f4f6;
+    --bg-2: #ffffff;
+    --panel: #f6f8fa;
+    --panel-2: #eef1f4;
+    --panel-3: #e2e6eb;
+    --border: #d0d7de;
+    --border-soft: #e4e8ec;
+    --border-strong: #b4bdc7;
+    --card-border: #d0d7de;
+    --text: #1f2328;
+    --muted: #4a5360;
+    --faint: #66707d;
+    --accent: #0969da;
+    --accent-2: #0550ae;
+    --accent-soft: rgba(9, 105, 218, 0.1);
+    --accent-line: rgba(9, 105, 218, 0.4);
+    --accent-hover: #0860c7;
+    --on-accent: #ffffff;
+    --ok: #1a7f37;
+    --ok-2: #116329;
+    --ok-soft: rgba(26, 127, 55, 0.1);
+    --danger: #cf222e;
+    --danger-text: #c11f2a;
+    --danger-soft: rgba(207, 34, 46, 0.08);
+    --danger-line: rgba(207, 34, 46, 0.4);
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.1);
+    --olive: #1a7f37;
+    color-scheme: light;
+  }
 }
 
 html,
@@ -145,12 +216,12 @@ body {
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #06121f;
+  color: var(--on-accent);
   font-weight: 700;
 }
 .btn.primary:hover:not(:disabled) {
-  background: #79b8ff;
-  border-color: #79b8ff;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 .btn.danger {
   background: var(--danger-soft);
