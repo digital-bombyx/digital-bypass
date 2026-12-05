@@ -21,6 +21,7 @@
     ["Xray-core", "XTLS"],
     ["Tor, lyrebird", "The Tor Project"],
     ["Wintun", "WireGuard LLC"],
+    ["anti-dpi-for-russia", "igareck"],
     ["tg-ws-proxy", "Flowseal"],
   ];
 </script>

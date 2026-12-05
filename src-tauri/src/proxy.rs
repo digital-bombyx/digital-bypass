@@ -358,6 +358,20 @@ const FAIL_WINDOW: Duration = Duration::from_secs(180);
 type SiteFailHook = Box<dyn Fn(String) + Send + Sync>;
 static ON_SITE_FAIL: std::sync::OnceLock<SiteFailHook> = std::sync::OnceLock::new();
 
+/// Адреса серверов Xray и мостов Tor (в нижнем регистре). Их соединения сами идут
+/// через прокси-обходчик («через прокси-обходчик»): только нарезка или напрямую —
+/// никогда не в Xray или Tor, иначе петля xray → прокси → xray.
+static UPSTREAMS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn set_upstreams(hosts: Vec<String>) {
+    *UPSTREAMS.lock().unwrap() = hosts.into_iter().map(|h| h.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase()).collect();
+}
+
+fn is_upstream(host: &str) -> bool {
+    let h = host.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    UPSTREAMS.lock().unwrap().contains(&h)
+}
+
 /// Кого звать, когда сайт не открылся `FAIL_THRESHOLD` раза подряд (имя сайта).
 pub fn on_site_fail(f: impl Fn(String) + Send + Sync + 'static) {
     let _ = ON_SITE_FAIL.set(Box::new(f));
@@ -1178,6 +1192,9 @@ impl Shared {
     /// прямого соединения) по geoip:ru. Тогда — как если бы Tor не было.
     fn decide(&self, host: &str) -> Action {
         let a = self.matcher.action(host);
+        if is_upstream(host) {
+            return if a == Action::Block { a } else { Action::Bypass };
+        }
         if a != Action::Tor || !self.matcher.tor_by_scope(host) {
             return a;
         }

@@ -181,7 +181,7 @@ pub fn rollback(app: &AppHandle) -> R<Vec<String>> {
     // Xray: выбранный сервер и включён ли.
     let xc = st.settings.lock().unwrap().xray.clone();
     if xc.selected != s.xray_selected {
-        step("xray server", crate::xray_set(app.state(), xc.port, s.xray_selected.clone(), xc.routing.clone(), xc.fragment).map(|_| ()));
+        step("xray server", crate::xray_set(app.state(), xc.port, s.xray_selected.clone(), xc.routing.clone(), xc.fragment, None).map(|_| ()));
     }
     let xray_now = st.xray.lock().unwrap().is_some();
     if s.xray_running && !xray_now {

@@ -23,6 +23,7 @@ mod runner;
 mod service;
 mod settings;
 mod sniscan;
+mod srvdpi;
 mod telegram;
 mod strategy;
 mod tester;
@@ -86,6 +87,15 @@ pub struct AppState {
     xray_speeds: Mutex<std::collections::HashMap<String, xray::Speed>>,
     /// Изменения от ИИ (MCP), ждущие подтверждения; иначе — откат.
     mcp_trial: Mutex<Option<trial::Trial>>,
+    /// winws2 для серверов Xray и мостов Tor.
+    srvdpi: Mutex<Option<srvdpi::Shield>>,
+    srvdpi_error: Mutex<Option<String>>,
+    srvdpi_picking: AtomicBool,
+    /// Идёт именно подбор (`srvdpi_pick`), а не быстрая перепроверка.
+    srvdpi_pick_active: AtomicBool,
+    srvdpi_pick_stop: AtomicBool,
+    srvdpi_pick: Mutex<Vec<srvdpi::PickRow>>,
+    srvdpi_pick_for: Mutex<String>,
 }
 
 impl AppState {
@@ -1026,6 +1036,7 @@ struct TorStatus {
     proxy_system: bool,
     proxy_port: u16,
     finding: bool,
+    srvdpi: SrvdpiView,
 }
 
 fn tor_status_of(state: &AppState) -> TorStatus {
@@ -1044,6 +1055,7 @@ fn tor_status_of(state: &AppState) -> TorStatus {
         tor_ru_direct,
         geo_ready: geo::get().is_some(),
         finding: state.tor_finding.load(Ordering::SeqCst),
+        srvdpi: srvdpi_view(state),
         config,
         status,
         domains,
@@ -1057,7 +1069,15 @@ impl AppState {
         let dir = self.tor_dir.clone().ok_or_else(|| tr!("В этой сборке нет Tor (npm run sync-tor)", "This build has no Tor (npm run sync-tor)"))?;
         let old = self.tor.lock().unwrap().take();
         drop(old);
-        let t = tor::Tor::start(&cfg, &dir, &self.tor_work, proxy_port_if_running(self))?;
+        // winws2 для мостов — до подключения tor.
+        self.srvdpi_sync(self.xray_running_cfg().as_ref(), Some(&cfg));
+        let t = match tor::Tor::start(&cfg, &dir, &self.tor_work, proxy_port_if_running(self)) {
+            Ok(t) => t,
+            Err(e) => {
+                self.srvdpi_refresh();
+                return Err(e);
+            }
+        };
         *self.tor.lock().unwrap() = Some(t);
         self.update(|s| {
             s.tor = cfg;
@@ -1070,6 +1090,7 @@ impl AppState {
         let old = self.tor.lock().unwrap().take();
         drop(old);
         self.update(|s| s.tor.enabled = false);
+        self.srvdpi_refresh();
     }
 }
 
@@ -1165,11 +1186,48 @@ fn tor_find_bridges(app: AppHandle, state: State<AppState>, kinds: Vec<String>, 
     let proxy = proxy_port_if_running(&state);
     let via = state.settings.lock().unwrap().tor.via_proxy;
     let emit = app.clone();
-    let r = bridges::find(&dir, &state.tor_work, &kinds, want.clamp(1, 30), proxy, via && proxy.is_some(), &state.tor_find_cancel, move |p| {
+    let want = want.clamp(1, 30);
+    let r = bridges::find(&dir, &state.tor_work, &kinds, want, proxy, via && proxy.is_some(), &state.tor_find_cancel, move |p| {
         let _ = emit.emit("tor-bridges-progress", p);
     });
+    let mut r = match r {
+        Ok(r) => r,
+        Err(e) => {
+            state.tor_finding.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
+    // webtunnel, у которых TCP есть, а реле молчит, — перепроверить через zapret2.
+    if !r.cancelled && r.found.len() < want && !r.suspects.is_empty() {
+        let sus: Vec<String> = r.suspects.iter().take(24).cloned().collect();
+        let hosts = srvdpi::tor_hosts(&tor::Config { bridges: sus.clone(), ..Default::default() });
+        if let Ok(checker) = bridges::Checker::start(&dir, &sus, proxy.filter(|_| via)) {
+            let (emit, nfound) = (app.clone(), r.found.len());
+            let revived = state.srvdpi_revive(
+                &hosts,
+                &|| state.tor_find_cancel.load(Ordering::SeqCst),
+                &|i, t| {
+                    let _ = emit.emit("tor-bridges-progress", bridges::Progress { stage: "zapret", done: i, total: t, found: nfound });
+                },
+                &|| checker.check(&sus),
+                &|v: &Vec<Option<u64>>| v.iter().any(Option::is_some),
+            );
+            if let Some((n, res)) = revived {
+                let mut add: Vec<bridges::Found> = sus.iter().zip(res).filter_map(|(l, ms)| Some(bridges::Found { line: l.clone(), transport: "webtunnel".into(), ms: ms?, zapret: Some(n) })).collect();
+                add.sort_by_key(|f| f.ms);
+                add.truncate(want - r.found.len());
+                r.found.extend(add);
+                r.zapret = Some(n);
+                // Без zapret2 эти мосты не работают — включаем его для Tor.
+                state.update(|s| {
+                    s.srvdpi.tor = true;
+                    s.srvdpi.strategy = n;
+                });
+                state.srvdpi_refresh();
+            }
+        }
+    }
     state.tor_finding.store(false, Ordering::SeqCst);
-    let r = r?;
     if !r.found.is_empty() {
         state.update(|s| s.tor.found = r.found.iter().map(|f| f.line.clone()).collect());
     }
@@ -1199,6 +1257,354 @@ fn tor_find_cancel(state: State<AppState>) {
     state.tor_find_cancel.store(true, Ordering::SeqCst);
 }
 
+// ---------- обход zapret2 для серверов Xray и мостов Tor ----------
+
+#[derive(Serialize)]
+struct SrvdpiView {
+    config: srvdpi::Config,
+    running: bool,
+    /// Стратегия работающего winws2.
+    strategy: Option<u32>,
+    /// Сколько адресов серверов в фильтре.
+    targets: usize,
+    error: Option<String>,
+    picking: bool,
+    /// Итоги последнего подбора (n = 0 — без обхода).
+    pick: Vec<srvdpi::PickRow>,
+    /// Для чего был подбор: xray | tor.
+    pick_for: String,
+    admin: bool,
+}
+
+fn srvdpi_view(state: &AppState) -> SrvdpiView {
+    let config = state.settings.lock().unwrap().srvdpi.clone();
+    let (running, strategy, targets) = match state.srvdpi.lock().unwrap().as_mut() {
+        Some(s) => match s.alive() {
+            true => (true, Some(s.strategy), s.targets.len()),
+            false => (false, None, 0),
+        },
+        None => (false, None, 0),
+    };
+    SrvdpiView {
+        config,
+        running,
+        strategy,
+        targets,
+        error: state.srvdpi_error.lock().unwrap().clone(),
+        picking: state.srvdpi_pick_active.load(Ordering::SeqCst),
+        pick: state.srvdpi_pick.lock().unwrap().clone(),
+        pick_for: state.srvdpi_pick_for.lock().unwrap().clone(),
+        admin: winapi::is_admin(),
+    }
+}
+
+/// Сколько серверов проверять при подборе и сколько секунд ждать ответа.
+const PICK_MAX: usize = 40;
+const PICK_TIMEOUT: u32 = 6;
+/// Мостов при подборе: каждый проверяется заново с каждой стратегией.
+const PICK_MAX_BRIDGES: usize = 16;
+
+impl AppState {
+    fn srvdpi_work(&self) -> PathBuf {
+        self.tor_work.join("srvdpi")
+    }
+
+    /// Привести winws2 для серверов в соответствие: включён для работающих
+    /// (или запускаемых) Xray и Tor — на их адреса; иначе остановлен.
+    fn srvdpi_sync(&self, xray: Option<&xray::Config>, tor: Option<&tor::Config>) {
+        // Заодно — какие адреса прокси-обходчик не должен заворачивать в Xray/Tor.
+        proxy::set_upstreams(srvdpi::upstream_hosts(xray, tor));
+        if self.srvdpi_picking.load(Ordering::SeqCst) {
+            return;
+        }
+        let c = self.settings.lock().unwrap().srvdpi.clone();
+        let mut hosts = Vec::new();
+        if let Some(x) = xray.filter(|_| c.xray) {
+            hosts.extend(srvdpi::xray_hosts(x));
+        }
+        if let Some(t) = tor.filter(|_| c.tor) {
+            hosts.extend(srvdpi::tor_hosts(t));
+        }
+        let set_err = |e: Option<String>| *self.srvdpi_error.lock().unwrap() = e;
+        if hosts.is_empty() {
+            let old = self.srvdpi.lock().unwrap().take();
+            drop(old);
+            set_err(None);
+            return;
+        }
+        let r = (|| -> R<()> {
+            self.require_admin()?;
+            let dir = self.dir()?;
+            let targets = srvdpi::resolve(&hosts);
+            if targets.is_empty() {
+                return Err(tr!("не удалось узнать адреса серверов", "could not resolve the server addresses"));
+            }
+            let s = srvdpi::find(c.strategy).or_else(|| srvdpi::catalog().first()).ok_or("no strategies")?;
+            {
+                let mut g = self.srvdpi.lock().unwrap();
+                if let Some(cur) = g.as_mut() {
+                    if cur.strategy == s.n && cur.targets == targets && cur.alive() {
+                        return Ok(());
+                    }
+                }
+                let old = g.take();
+                drop(old);
+            }
+            let sh = srvdpi::Shield::start(&dir, &self.srvdpi_work(), s, &targets)?;
+            *self.srvdpi.lock().unwrap() = Some(sh);
+            Ok(())
+        })();
+        set_err(r.err());
+    }
+
+    /// То же для того, что работает сейчас.
+    fn srvdpi_refresh(&self) {
+        let (x, t) = {
+            let s = self.settings.lock().unwrap();
+            (s.xray.clone(), s.tor.clone())
+        };
+        let x = self.xray.lock().unwrap().is_some().then_some(x);
+        let t = self.tor.lock().unwrap().is_some().then_some(t);
+        self.srvdpi_sync(x.as_ref(), t.as_ref());
+    }
+
+    fn tor_running_cfg(&self) -> Option<tor::Config> {
+        let t = self.settings.lock().unwrap().tor.clone();
+        self.tor.lock().unwrap().is_some().then_some(t)
+    }
+
+    fn xray_running_cfg(&self) -> Option<xray::Config> {
+        let x = self.settings.lock().unwrap().xray.clone();
+        self.xray.lock().unwrap().is_some().then_some(x)
+    }
+}
+
+impl AppState {
+    /// Перепроверка через zapret2 того, что не ответило напрямую: winws2 на адреса
+    /// `hosts` по очереди со стратегиями `srvdpi::quick`, после каждой — `check`.
+    /// Первая стратегия, с которой `good`, и её результат. Без прав, сборки zapret
+    /// или во время подбора — None.
+    fn srvdpi_revive<T>(&self, hosts: &[(String, u16)], stop: &dyn Fn() -> bool, progress: &dyn Fn(usize, usize), check: &dyn Fn() -> T, good: &dyn Fn(&T) -> bool) -> Option<(u32, T)> {
+        if !winapi::is_admin() {
+            return None;
+        }
+        let zdir = self.dir().ok()?;
+        let targets = srvdpi::resolve(hosts);
+        if targets.is_empty() || self.srvdpi_picking.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        let cur = {
+            let c = self.settings.lock().unwrap().srvdpi.clone();
+            (c.xray || c.tor).then_some(c.strategy)
+        };
+        let order = srvdpi::quick(cur);
+        let old = self.srvdpi.lock().unwrap().take();
+        drop(old);
+        let mut out = None;
+        for (i, n) in order.iter().enumerate() {
+            if stop() {
+                break;
+            }
+            progress(i, order.len());
+            let Some(s) = srvdpi::find(*n) else { continue };
+            let Ok(sh) = srvdpi::Shield::start(&zdir, &self.srvdpi_work(), s, &targets) else { continue };
+            let r = check();
+            drop(sh);
+            if good(&r) {
+                out = Some((*n, r));
+                break;
+            }
+        }
+        self.srvdpi_picking.store(false, Ordering::SeqCst);
+        self.srvdpi_refresh();
+        out
+    }
+}
+
+impl AppState {
+    /// Выполнить `f` с winws2 стратегии `n` на адреса `hosts` (проверки серверов,
+    /// когда «через zapret2» включён). Без прав, сборки zapret или во время подбора —
+    /// просто `f`. Второе значение — был ли zapret2.
+    fn srvdpi_with<T>(&self, hosts: &[(String, u16)], n: u32, f: impl FnOnce() -> T) -> (T, bool) {
+        let ready = winapi::is_admin() && srvdpi::find(n).is_some();
+        let zdir = self.dir().ok().filter(|_| ready);
+        let targets = zdir.as_ref().map(|_| srvdpi::resolve(hosts)).unwrap_or_default();
+        if zdir.is_none() || targets.is_empty() || self.srvdpi_picking.swap(true, Ordering::SeqCst) {
+            return (f(), false);
+        }
+        let old = self.srvdpi.lock().unwrap().take();
+        drop(old);
+        let sh = srvdpi::Shield::start(zdir.as_deref().unwrap(), &self.srvdpi_work(), srvdpi::find(n).unwrap(), &targets);
+        let on = sh.is_ok();
+        let r = f();
+        drop(sh);
+        self.srvdpi_picking.store(false, Ordering::SeqCst);
+        self.srvdpi_refresh();
+        (r, on)
+    }
+
+    /// Как xray сейчас ходит к серверам: нарезка, прокси-обходчик (если он работает).
+    fn xray_dial(&self, cfg: &xray::Config) -> xray::Dial {
+        let mut c = cfg.clone();
+        c.via_port = proxy_port_if_running(self);
+        xray::Dial::of(&c)
+    }
+}
+
+/// Открывается ли TCP до адреса (сервер жив, но молчит — похоже на DPI).
+fn tcp_alive(host: &str, port: u16) -> bool {
+    use std::net::ToSocketAddrs;
+    let Some(a) = (host.trim_start_matches('[').trim_end_matches(']'), port).to_socket_addrs().ok().and_then(|mut a| a.next()) else { return false };
+    std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_secs(3)).is_ok()
+}
+
+#[tauri::command(async)]
+fn srvdpi_catalog() -> Vec<srvdpi::Strategy> {
+    srvdpi::catalog().to_vec()
+}
+
+/// Включить или выключить обход для Xray и Tor, сменить стратегию.
+#[tauri::command(async)]
+fn srvdpi_set(state: State<AppState>, config: srvdpi::Config) -> R<SrvdpiView> {
+    if srvdpi::find(config.strategy).is_none() {
+        return Err(tr!("нет такой стратегии", "no such strategy"));
+    }
+    if (config.xray || config.tor) && !winapi::is_admin() {
+        return Err(tr!("нужны права администратора: winws2 работает с драйвером WinDivert", "administrator rights required: winws2 uses the WinDivert driver"));
+    }
+    state.update(|s| s.srvdpi = config);
+    state.srvdpi_refresh();
+    Ok(srvdpi_view(&state))
+}
+
+/// Подбор для Xray (`which` = xray: задержка серверов) или Tor (tor: ответ своих
+/// мостов webtunnel и обычных) — без обхода и с каждой стратегией по очереди.
+/// Лучшая (больше ответивших, затем меньше задержка) включается для этого модуля.
+/// Итоги появляются в `xray_status` / `tor_status` по ходу подбора.
+#[tauri::command(async)]
+fn srvdpi_pick(state: State<AppState>, which: Option<String>) -> R<SrvdpiView> {
+    let tor_mode = which.as_deref() == Some("tor");
+    state.require_admin()?;
+    let zdir = state.dir()?;
+    // Что проверяем: серверы Xray или мосты, и их адреса для фильтра.
+    let (xcfg, tcfg) = {
+        let s = state.settings.lock().unwrap();
+        (s.xray.clone(), s.tor.clone())
+    };
+    let entries: Vec<&xray::Entry> = xcfg.servers.iter().take(PICK_MAX).collect();
+    let lines: Vec<String> = srvdpi::tor_pick_lines(&tcfg).into_iter().take(PICK_MAX_BRIDGES).collect();
+    let (xdir, tdir) = (state.xray_dir.clone(), state.tor_dir.clone());
+    let hosts: Vec<(String, u16)> = if tor_mode {
+        tdir.as_ref().ok_or_else(|| tr!("В этой сборке нет Tor", "This build has no Tor"))?;
+        if lines.is_empty() {
+            return Err(tr!(
+                "нет мостов webtunnel или обычных: obfs4, snowflake и meek обход не затрагивает. Найдите мосты webtunnel на вкладке Bridges или добавьте свои",
+                "no webtunnel or vanilla bridges: obfs4, snowflake and meek are not affected by the bypass. Find webtunnel bridges on the Bridges tab or add your own"
+            ));
+        }
+        srvdpi::tor_hosts(&tor::Config { bridges: lines.clone(), found: vec![], ..Default::default() })
+    } else {
+        xdir.as_ref().ok_or_else(|| tr!("В этой сборке нет Xray", "This build has no Xray"))?;
+        if entries.is_empty() {
+            return Err(tr!("нет серверов Xray: добавьте подписку или сервер", "no Xray servers: add a subscription or a server"));
+        }
+        entries.iter().map(|e| (e.server.address.clone(), e.server.port)).collect()
+    };
+    let targets = srvdpi::resolve(&hosts);
+    if targets.is_empty() {
+        return Err(tr!("не удалось узнать адреса серверов", "could not resolve the server addresses"));
+    }
+    if state.tor_finding.load(Ordering::SeqCst) || state.xray_testing.load(Ordering::SeqCst) || state.xray_speed_testing.load(Ordering::SeqCst) || state.srvdpi_picking.swap(true, Ordering::SeqCst) {
+        return Err(tr!("проверка уже идёт", "a test is already running"));
+    }
+    // Чей подбор — сразу: вкладка, открытая заново, по нему узнаёт, что он идёт.
+    *state.srvdpi_pick_for.lock().unwrap() = if tor_mode { "tor" } else { "xray" }.into();
+    state.srvdpi_pick.lock().unwrap().clear();
+    state.srvdpi_pick_active.store(true, Ordering::SeqCst);
+    // Проверщик мостов — один lyrebird на весь подбор.
+    let checker = if tor_mode {
+        let proxy = proxy_port_if_running(&state).filter(|_| tcfg.via_proxy);
+        match bridges::Checker::start(tdir.as_deref().unwrap(), &lines, proxy) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                state.srvdpi_pick_active.store(false, Ordering::SeqCst);
+                state.srvdpi_picking.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+        }
+    } else {
+        None
+    };
+    state.srvdpi_pick_stop.store(false, Ordering::SeqCst);
+    // Работающий winws2 для серверов на время подбора не нужен.
+    let old = state.srvdpi.lock().unwrap().take();
+    drop(old);
+    let work = xray_work(&state).join("pick");
+    let total = if tor_mode { lines.len() } else { entries.len() };
+    let measure = |dial: xray::Dial| -> R<Vec<u64>> {
+        match &checker {
+            Some(c) => Ok(c.check(&lines).into_iter().flatten().collect()),
+            None => Ok(xray::test(xdir.as_deref().unwrap(), &work, &entries, PICK_TIMEOUT, dial)?.into_iter().filter_map(|p| p.ms).collect()),
+        }
+    };
+    // Xray: ещё строки «нарезка в xray» и «через прокси-обходчик» (если он работает) —
+    // сравнить с тем, что умеют без zapret2.
+    let via = proxy_port_if_running(&state).filter(|_| !tor_mode && !xcfg.tun);
+    let extra: Vec<u32> = if tor_mode { vec![] } else { std::iter::once(srvdpi::FRAGMENT_ROW).chain(via.map(|_| srvdpi::PROXY_ROW)).collect() };
+    let numbers: Vec<u32> = std::iter::once(0).chain(extra).chain(srvdpi::catalog().iter().map(|s| s.n)).collect();
+    for n in numbers {
+        if state.srvdpi_pick_stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let mut row = srvdpi::PickRow { n, alive: 0, total, avg_ms: None, error: None };
+        let shield = match srvdpi::find(n).map(|s| srvdpi::Shield::start(&zdir, &state.srvdpi_work(), s, &targets)) {
+            Some(Err(e)) => {
+                row.error = Some(e);
+                None
+            }
+            Some(Ok(s)) => Some(s),
+            None => None,
+        };
+        if row.error.is_none() {
+            let dial = match n {
+                srvdpi::FRAGMENT_ROW => xray::Dial { fragment: true, via: None },
+                srvdpi::PROXY_ROW => xray::Dial { fragment: false, via },
+                _ => xray::Dial::default(),
+            };
+            match measure(dial) {
+                Ok(ms) => {
+                    row.alive = ms.len();
+                    row.avg_ms = (!ms.is_empty()).then(|| ms.iter().sum::<u64>() / ms.len() as u64);
+                }
+                Err(e) => row.error = Some(e),
+            }
+        }
+        drop(shield);
+        state.srvdpi_pick.lock().unwrap().push(row);
+    }
+    drop(checker);
+    let best = srvdpi::best(&state.srvdpi_pick.lock().unwrap()).map(|r| r.n);
+    state.srvdpi_picking.store(false, Ordering::SeqCst);
+    state.srvdpi_pick_active.store(false, Ordering::SeqCst);
+    if let Some(n) = best {
+        state.update(|s| {
+            s.srvdpi.strategy = n;
+            if tor_mode {
+                s.srvdpi.tor = true;
+            } else {
+                s.srvdpi.xray = true;
+            }
+        });
+    }
+    state.srvdpi_refresh();
+    Ok(srvdpi_view(&state))
+}
+
+#[tauri::command(async)]
+fn srvdpi_pick_stop(state: State<AppState>) {
+    state.srvdpi_pick_stop.store(true, Ordering::SeqCst);
+}
+
 #[derive(Serialize)]
 struct XrayServerView {
     id: String,
@@ -1216,6 +1622,7 @@ struct XrayStatus {
     selected: String,
     routing: xray::Routing,
     fragment: bool,
+    via_proxy: bool,
     tun: bool,
     enabled: bool,
     subs: Vec<xray::Sub>,
@@ -1232,6 +1639,7 @@ struct XrayStatus {
     proxy_system: bool,
     proxy_port: u16,
     testing: bool,
+    srvdpi: SrvdpiView,
 }
 
 fn xray_status_of(state: &AppState) -> XrayStatus {
@@ -1259,6 +1667,7 @@ fn xray_status_of(state: &AppState) -> XrayStatus {
         selected: c.selected,
         routing: c.routing,
         fragment: c.fragment,
+        via_proxy: c.via_proxy,
         tun: c.tun,
         enabled: c.enabled,
         subs: c.subs,
@@ -1274,6 +1683,7 @@ fn xray_status_of(state: &AppState) -> XrayStatus {
         proxy_system: proxy_stats.is_some_and(|s| s.system),
         proxy_port,
         testing: state.xray_testing.load(Ordering::SeqCst),
+        srvdpi: srvdpi_view(state),
     }
 }
 
@@ -1282,13 +1692,28 @@ fn xray_work(state: &AppState) -> PathBuf {
 }
 
 impl AppState {
-    fn xray_start(&self, cfg: xray::Config) -> R<()> {
+    fn xray_start(&self, mut cfg: xray::Config) -> R<()> {
         let dir = self.xray_dir.clone().ok_or_else(|| tr!("В этой сборке нет Xray (npm run sync-xray)", "This build has no Xray (npm run sync-xray)"))?;
+        cfg.via_port = proxy_port_if_running(self);
+        if cfg.via_proxy && !cfg.tun && cfg.via_port.is_none() {
+            return Err(tr!(
+                "включите прокси-обходчик: Xray настроен ходить к серверам через него",
+                "turn on the bypass proxy: Xray is set to reach its servers through it"
+            ));
+        }
         let old = self.xray.lock().unwrap().take();
         drop(old);
         // Дать старому процессу отпустить порт.
         std::thread::sleep(std::time::Duration::from_millis(150));
-        let x = xray::Xray::start(&cfg, &dir, &xray_work(self))?;
+        // winws2 для серверов — до первых подключений xray.
+        self.srvdpi_sync(Some(&cfg), self.tor_running_cfg().as_ref());
+        let x = match xray::Xray::start(&cfg, &dir, &xray_work(self)) {
+            Ok(x) => x,
+            Err(e) => {
+                self.srvdpi_refresh();
+                return Err(e);
+            }
+        };
         *self.xray.lock().unwrap() = Some(x);
         self.update(|s| {
             s.xray = cfg;
@@ -1301,6 +1726,7 @@ impl AppState {
         let old = self.xray.lock().unwrap().take();
         drop(old);
         self.update(|s| s.xray.enabled = false);
+        self.srvdpi_refresh();
     }
 
     /// Сохранить конфиг Xray; работающий перезапустить с ним.
@@ -1380,7 +1806,7 @@ fn xray_stop(app: AppHandle, state: State<AppState>) -> XrayStatus {
 
 /// Порт, выбранный сервер, маршрутизация, нарезка; работающий xray перезапускается.
 #[tauri::command(async)]
-fn xray_set(state: State<AppState>, port: u16, selected: String, routing: xray::Routing, fragment: bool) -> R<XrayStatus> {
+fn xray_set(state: State<AppState>, port: u16, selected: String, routing: xray::Routing, fragment: bool, via_proxy: Option<bool>) -> R<XrayStatus> {
     if port < 1024 {
         return Err(tr!("порт должен быть от 1024 до 65535", "port must be 1024–65535"));
     }
@@ -1390,6 +1816,9 @@ fn xray_set(state: State<AppState>, port: u16, selected: String, routing: xray::
     let clean = |v: Vec<String>| v.into_iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect::<Vec<_>>();
     cfg.routing = xray::Routing { direct: clean(routing.direct), proxy: clean(routing.proxy), block: clean(routing.block), ..routing };
     cfg.fragment = fragment;
+    if let Some(v) = via_proxy {
+        cfg.via_proxy = v;
+    }
     state.xray_save(cfg)?;
     Ok(xray_status_of(&state))
 }
@@ -1510,11 +1939,64 @@ fn xray_test(state: State<AppState>) -> R<XrayStatus> {
     if state.xray_speed_testing.load(Ordering::SeqCst) || state.xray_testing.swap(true, Ordering::SeqCst) {
         return Err(tr!("проверка уже идёт", "a test is already running"));
     }
-    let cfg = state.settings.lock().unwrap().xray.clone();
+    let (cfg, srv) = {
+        let s = state.settings.lock().unwrap();
+        (s.xray.clone(), s.srvdpi.clone())
+    };
     let entries: Vec<&xray::Entry> = cfg.servers.iter().collect();
-    let r = xray::test(&dir, &xray_work(&state).join("test"), &entries, 10);
+    // Проверяем так, как xray подключается на деле: нарезка, прокси-обходчик, zapret2.
+    let dial = state.xray_dial(&cfg);
+    let hosts: Vec<(String, u16)> = entries.iter().map(|e| (e.server.address.clone(), e.server.port)).collect();
+    let run = || xray::test(&dir, &xray_work(&state).join("test"), &entries, 10, dial);
+    let (r, z) = if srv.xray { state.srvdpi_with(&hosts, srv.strategy, run) } else { (run(), false) };
+    let r = r.map(|mut v| {
+        if z {
+            v.iter_mut().for_each(|p| p.zapret = Some(srv.strategy));
+        }
+        v
+    });
+    let mut pings = match r {
+        Ok(p) => p,
+        Err(e) => {
+            state.xray_testing.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
+    // Не ответили, но TCP до сервера открывается — похоже на DPI: перепроверить через zapret2.
+    let silent: Vec<&xray::Entry> = {
+        let ids: Vec<&str> = pings.iter().filter(|p| p.ms.is_none()).map(|p| p.id.as_str()).collect();
+        let cand: Vec<&xray::Entry> = entries.iter().copied().filter(|e| ids.contains(&e.id.as_str())).take(30).collect();
+        let alive: Vec<bool> = std::thread::scope(|sc| {
+            let hs: Vec<_> = cand.iter().map(|e| sc.spawn(|| tcp_alive(&e.server.address, e.server.port))).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or(false)).collect()
+        });
+        cand.into_iter().zip(alive).filter(|(_, a)| *a).map(|(e, _)| e).collect()
+    };
+    if !silent.is_empty() {
+        let hosts: Vec<(String, u16)> = silent.iter().map(|e| (e.server.address.clone(), e.server.port)).collect();
+        let work = xray_work(&state).join("test");
+        let revived = state.srvdpi_revive(
+            &hosts,
+            &|| false,
+            &|_, _| {},
+            &|| xray::test(&dir, &work, &silent, 8, dial).unwrap_or_default(),
+            &|v: &Vec<xray::Ping>| v.iter().any(|p| p.ms.is_some()),
+        );
+        if let Some((n, res)) = revived {
+            for p in res.into_iter().filter(|p| p.ms.is_some()) {
+                if let Some(x) = pings.iter_mut().find(|x| x.id == p.id) {
+                    *x = xray::Ping { zapret: Some(n), revived: true, ..p };
+                }
+            }
+            // Эти серверы работают только через zapret2 — включаем его для Xray.
+            state.update(|s| {
+                s.srvdpi.xray = true;
+                s.srvdpi.strategy = n;
+            });
+            state.srvdpi_refresh();
+        }
+    }
     state.xray_testing.store(false, Ordering::SeqCst);
-    let pings = r?;
     let mut m = state.xray_pings.lock().unwrap();
     m.clear();
     for p in pings {
@@ -1556,9 +2038,15 @@ fn xray_speed(state: State<AppState>, ids: Option<Vec<String>>) -> R<XrayStatus>
             m.remove(&e.id);
         }
     }
-    let r = xray::speed_test(&dir, &xray_work(&state).join("speed"), &entries, SPEED_SECS, &|| state.xray_speed_stop.load(Ordering::SeqCst), &|s| {
-        state.xray_speeds.lock().unwrap().insert(s.id.clone(), s);
-    });
+    let dial = state.xray_dial(&cfg);
+    let srv = state.settings.lock().unwrap().srvdpi.clone();
+    let hosts: Vec<(String, u16)> = entries.iter().map(|e| (e.server.address.clone(), e.server.port)).collect();
+    let run = || {
+        xray::speed_test(&dir, &xray_work(&state).join("speed"), &entries, SPEED_SECS, dial, &|| state.xray_speed_stop.load(Ordering::SeqCst), &|s| {
+            state.xray_speeds.lock().unwrap().insert(s.id.clone(), s);
+        })
+    };
+    let r = if srv.xray { state.srvdpi_with(&hosts, srv.strategy, run).0 } else { run() };
     state.xray_speed_testing.store(false, Ordering::SeqCst);
     r?;
     Ok(xray_status_of(&state))
@@ -1949,6 +2437,7 @@ fn settings_import(app: AppHandle, state: State<AppState>, text: String) -> R<()
     if state.tor.lock().unwrap().is_some() {
         errs.extend(state.tor_start(new.tor.clone()).err());
     }
+    state.srvdpi_refresh();
     if state.tg.lock().unwrap().is_some() {
         errs.extend(state.tg_start(new.tg.clone()).err());
     }
@@ -2526,6 +3015,13 @@ pub fn run() {
                 xray_speed_stop: AtomicBool::new(false),
                 xray_speeds: Mutex::new(std::collections::HashMap::new()),
                 mcp_trial: Mutex::new(None),
+                srvdpi: Mutex::new(None),
+                srvdpi_error: Mutex::new(None),
+                srvdpi_picking: AtomicBool::new(false),
+                srvdpi_pick_active: AtomicBool::new(false),
+                srvdpi_pick_stop: AtomicBool::new(false),
+                srvdpi_pick: Mutex::new(Vec::new()),
+                srvdpi_pick_for: Mutex::new(String::new()),
             });
             trial::watch(app.handle().clone());
             let fb = app.handle().clone();
@@ -2782,6 +3278,10 @@ pub fn run() {
             xray_set_tun,
             xray_log,
             xray_set_domains,
+            srvdpi_catalog,
+            srvdpi_set,
+            srvdpi_pick,
+            srvdpi_pick_stop,
             sni_defaults,
             sni_scan,
             list_presets,
@@ -2817,6 +3317,9 @@ pub fn run() {
                 drop(t);
                 let x = st.xray.lock().unwrap().take();
                 drop(x);
+                st.srvdpi_pick_stop.store(true, Ordering::SeqCst);
+                let w = st.srvdpi.lock().unwrap().take();
+                drop(w);
                 // Системный прокси и DNS адаптера возвращаем: без приложения они не работают.
                 st.proxy_stop_inner();
                 if st.settings.lock().unwrap().dns_stub.is_some() && winapi::is_admin() {

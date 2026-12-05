@@ -114,6 +114,8 @@ pub struct Found {
     pub transport: String,
     /// Время до ответа реле, мс.
     pub ms: u64,
+    /// Отвечает только через zapret2 с этой стратегией.
+    pub zapret: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -126,6 +128,12 @@ pub struct Report {
     pub errors: Vec<String>,
     pub cancelled: bool,
     pub secs: u64,
+    /// webtunnel, у которых TCP проходит, а реле не ответило, — похоже на DPI:
+    /// их перепроверяют через zapret2.
+    #[serde(skip)]
+    pub suspects: Vec<String>,
+    /// Стратегия zapret2, с которой ожили мосты из `suspects`.
+    pub zapret: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -338,6 +346,50 @@ fn tcp_ms(line: &str) -> Option<u64> {
     Some(t.elapsed().as_millis() as u64)
 }
 
+/// Обычный мост: ClientHello напрямую → ответ реле. Время в мс.
+fn direct_hello(line: &str) -> Result<u64, String> {
+    let addr: SocketAddr = line.split_whitespace().next().and_then(|a| a.parse().ok()).ok_or("bad address")?;
+    let t0 = Instant::now();
+    let mut s = TcpStream::connect_timeout(&addr, TCP_TIMEOUT).map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(CHECK_TIMEOUT)).ok();
+    s.set_nodelay(true).ok();
+    s.write_all(&probe_hello()).map_err(|e| e.to_string())?;
+    let mut b = [0u8; 1];
+    s.read_exact(&mut b).map_err(|e| e.to_string())?;
+    if b[0] == 0x16 {
+        Ok(t0.elapsed().as_millis() as u64)
+    } else {
+        Err(format!("relay answered 0x{:02x}", b[0]))
+    }
+}
+
+/// Проверка своих мостов раз за разом (подбор стратегии zapret2): lyrebird для
+/// obfs4 и webtunnel запускается один раз, обычные мосты — напрямую.
+pub struct Checker {
+    lb: Option<Lyrebird>,
+}
+
+impl Checker {
+    pub fn start(tor_dir: &Path, lines: &[String], proxy: Option<u16>) -> Result<Checker, String> {
+        let need = lines.iter().any(|l| matches!(crate::tor::bridge_transport(l), "obfs4" | "webtunnel"));
+        Ok(Checker { lb: if need { Some(Lyrebird::start(tor_dir, proxy)?) } else { None } })
+    }
+
+    /// Время ответа реле каждого моста, мс; None — не ответил.
+    pub fn check(&self, lines: &[String]) -> Vec<Option<u64>> {
+        let out = Mutex::new(vec![None; lines.len()]);
+        par_each(PARALLEL, lines, &|| false, &|l: &String| self.one(l), &|i, r| out.lock().unwrap()[i] = r);
+        out.into_inner().unwrap()
+    }
+
+    fn one(&self, l: &str) -> Option<u64> {
+        match crate::tor::bridge_transport(l) {
+            "vanilla" => direct_hello(l).ok(),
+            t => check_one(*self.lb.as_ref()?.ports.get(t)?, l).ok(),
+        }
+    }
+}
+
 /// Выполнить `f` над элементами в `PARALLEL` потоков; `stop` прерывает раздачу.
 fn par_each<T: Send + Sync, R: Send>(n: usize, items: &[T], stop: &(dyn Fn() -> bool + Sync), f: &(dyn Fn(&T) -> R + Sync), on: &(dyn Fn(usize, R) + Sync)) {
     let next = AtomicUsize::new(0);
@@ -453,6 +505,7 @@ pub fn find(tor_dir: &Path, work_dir: &Path, kinds: &[&str], want: usize, proxy:
     // 2. Через lyrebird до ответа реле.
     let lb = Lyrebird::start(tor_dir, proxy.filter(|_| via_proxy))?;
     let found: Mutex<Vec<Found>> = Mutex::new(Vec::new());
+    let suspects: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let checked = AtomicUsize::new(0);
     let enough = Arc::new(AtomicBool::new(false));
     let ctotal = cands.len();
@@ -467,10 +520,12 @@ pub fn find(tor_dir: &Path, work_dir: &Path, kinds: &[&str], want: usize, proxy:
         &|i, r| {
             if let Some(Ok(ms)) = r {
                 let mut f = found.lock().unwrap();
-                f.push(Found { line: cands[i].clone(), transport: crate::tor::bridge_transport(&cands[i]).to_string(), ms });
+                f.push(Found { line: cands[i].clone(), transport: crate::tor::bridge_transport(&cands[i]).to_string(), ms, zapret: None });
                 if f.len() >= want {
                     enough.store(true, Ordering::SeqCst);
                 }
+            } else if matches!(r, Some(Err(_))) && crate::tor::bridge_transport(&cands[i]) == "webtunnel" {
+                suspects.lock().unwrap().push(cands[i].clone());
             }
             let d = checked.fetch_add(1, Ordering::SeqCst) + 1;
             let n = found.lock().unwrap().len();
@@ -482,6 +537,7 @@ pub fn find(tor_dir: &Path, work_dir: &Path, kinds: &[&str], want: usize, proxy:
     found.sort_by_key(|f| f.ms);
     found.truncate(want.max(1));
     rep.found = found;
+    rep.suspects = suspects.into_inner().unwrap();
     rep.checked = checked.into_inner();
     rep.cancelled = cancel.load(Ordering::SeqCst);
     rep.secs = t0.elapsed().as_secs();

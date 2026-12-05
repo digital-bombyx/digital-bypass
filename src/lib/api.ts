@@ -231,22 +231,44 @@ export type TorStatus = {
   proxy_system: boolean;
   proxy_port: number;
   finding: boolean;
+  srvdpi: SrvdpiView;
 };
-export type BridgeFound = { line: string; transport: string; ms: number };
-export type BridgeReport = { found: BridgeFound[]; checked: number; candidates: number; downloaded: [string, number][]; errors: string[]; cancelled: boolean; secs: number };
-export type BridgeProgress = { stage: "download" | "tcp" | "check"; done: number; total: number; found: number };
+
+/** Обход zapret2 (winws2) для серверов Xray и мостов Tor, стратегии Golden igareck. */
+export type SrvdpiConfig = { xray: boolean; tor: boolean; strategy: number };
+export type SrvdpiStrategy = { n: number; family: string; chain: string; kind: string; name: string; args: string[]; init: string | null };
+export type SrvdpiPickRow = { n: number; alive: number; total: number; avg_ms: number | null; error: string | null };
+export type SrvdpiView = {
+  config: SrvdpiConfig;
+  running: boolean;
+  strategy: number | null;
+  targets: number;
+  error: string | null;
+  picking: boolean;
+  pick: SrvdpiPickRow[];
+  /** Для чего был подбор. */
+  pick_for: "xray" | "tor" | "";
+  admin: boolean;
+};
+/** `zapret` — мост отвечает только через zapret2 с этой стратегией. */
+export type BridgeFound = { line: string; transport: string; ms: number; zapret: number | null };
+export type BridgeReport = { found: BridgeFound[]; checked: number; candidates: number; downloaded: [string, number][]; errors: string[]; cancelled: boolean; secs: number; zapret: number | null };
+export type BridgeProgress = { stage: "download" | "tcp" | "check" | "zapret"; done: number; total: number; found: number };
 
 export type XrayRouting = { ru_direct: boolean; ads_block: boolean; direct: string[]; proxy: string[]; block: string[] };
 export type XraySubInfo = { upload: number; download: number; total: number; expire: number; update_hours: number; title: string };
 export type XraySub = { id: string; name: string; url: string; info: XraySubInfo; updated: number; error: string | null };
 export type XrayServer = { id: string; sub: string | null; name: string; protocol: string; address: string; port: number; transport: string };
-export type XrayPing = { id: string; ms: number | null; error: string | null };
+/** zapret — стратегия, если проверка шла через zapret2; revived — сервер ожил только с ней;
+ *  proxy — через прокси-обходчик; fragment — с нарезкой в xray. */
+export type XrayPing = { id: string; ms: number | null; error: string | null; zapret?: number | null; revived?: boolean; proxy?: boolean; fragment?: boolean };
 export type XraySpeed = { id: string; mbps: number | null; error: string | null };
 export type XrayStatus = {
   port: number;
   selected: string;
   routing: XrayRouting;
   fragment: boolean;
+  via_proxy: boolean;
   tun: boolean;
   enabled: boolean;
   subs: XraySub[];
@@ -263,6 +285,7 @@ export type XrayStatus = {
   proxy_system: boolean;
   proxy_port: number;
   testing: boolean;
+  srvdpi: SrvdpiView;
 };
 
 export type TgConfig = {
@@ -477,7 +500,7 @@ export const api = {
   xrayStatus: () => invoke<XrayStatus>("xray_status"),
   xrayStart: () => invoke<XrayStatus>("xray_start"),
   xrayStop: () => invoke<XrayStatus>("xray_stop"),
-  xraySet: (port: number, selected: string, routing: XrayRouting, fragment: boolean) => invoke<XrayStatus>("xray_set", { port, selected, routing, fragment }),
+  xraySet: (port: number, selected: string, routing: XrayRouting, fragment: boolean, viaProxy?: boolean) => invoke<XrayStatus>("xray_set", { port, selected, routing, fragment, viaProxy: viaProxy ?? null }),
   xrayAdd: (text: string) => invoke<{ status: XrayStatus; added: number; errors: string[] }>("xray_add", { text }),
   xraySubUpdate: (id: string | null) => invoke<XrayStatus>("xray_sub_update", { id }),
   xraySubRemove: (id: string) => invoke<XrayStatus>("xray_sub_remove", { id }),
@@ -486,6 +509,10 @@ export const api = {
   xraySpeed: (ids: string[] | null) => invoke<XrayStatus>("xray_speed", { ids }),
   xraySetTun: (on: boolean) => invoke<XrayStatus>("xray_set_tun", { on }),
   xraySpeedStop: () => invoke<void>("xray_speed_stop"),
+  srvdpiCatalog: () => invoke<SrvdpiStrategy[]>("srvdpi_catalog"),
+  srvdpiSet: (config: SrvdpiConfig) => invoke<SrvdpiView>("srvdpi_set", { config }),
+  srvdpiPick: (which: "xray" | "tor") => invoke<SrvdpiView>("srvdpi_pick", { which }),
+  srvdpiPickStop: () => invoke<void>("srvdpi_pick_stop"),
   xrayLog: () => invoke<string[]>("xray_log"),
   xraySetDomains: (domains: string[], scope?: TorScope) => invoke<XrayStatus>("xray_set_domains", { domains, scope: scope ?? null }),
   torFindBridges: (kinds: string[], want: number) => invoke<BridgeReport>("tor_find_bridges", { kinds, want }),

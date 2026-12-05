@@ -44,6 +44,8 @@ pub struct Settings {
     /// Сайт не открылся через прокси-обходчик — уведомление Windows с выбором
     /// «через Xray / через Tor / ничего».
     pub fallback_notify: bool,
+    /// Обход zapret2 (winws2) для серверов Xray и мостов Tor.
+    pub srvdpi: crate::srvdpi::Config,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -92,6 +94,7 @@ impl Default for Settings {
             tor: Default::default(),
             xray: Default::default(),
             fallback_notify: true,
+            srvdpi: Default::default(),
         }
     }
 }

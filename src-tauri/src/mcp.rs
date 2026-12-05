@@ -624,7 +624,7 @@ pub fn call(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
                 "select" => {
                     let id = arg_str(a, "server").ok_or("server is required")?.to_string();
                     let c = st.settings.lock().unwrap().xray.clone();
-                    crate::xray_set(app.state(), c.port, id, c.routing, c.fragment)?;
+                    crate::xray_set(app.state(), c.port, id, c.routing, c.fragment, None)?;
                 }
                 "set_scope" => {
                     let sc = arg_str(a, "scope").filter(|s| crate::proxy::TOR_SCOPES.contains(s)).ok_or("scope must be list, zapret or all")?;

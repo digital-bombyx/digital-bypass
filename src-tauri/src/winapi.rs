@@ -14,7 +14,9 @@ pub fn is_admin() -> bool {
 }
 
 /// PID всех процессов с указанными именами exe (без учёта регистра).
+/// Свой winws2 для серверов (`srvdpi`) не в счёт: его не останавливает zapret2.
 pub fn find_processes(names: &[&str]) -> Vec<u32> {
+    let own = crate::srvdpi::own_pid();
     let mut out = Vec::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -27,7 +29,7 @@ pub fn find_processes(names: &[&str]) -> Vec<u32> {
             loop {
                 let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
                 let name = String::from_utf16_lossy(&e.szExeFile[..len]);
-                if names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                if names.iter().any(|n| n.eq_ignore_ascii_case(&name)) && (own == 0 || e.th32ProcessID != own) {
                     out.push(e.th32ProcessID);
                 }
                 if Process32NextW(snap, &mut e) == 0 {

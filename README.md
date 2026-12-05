@@ -99,8 +99,10 @@ https://github.com/user-attachments/assets/5298f432-b7dd-4a0d-b7e6-1d6b9afa2764
 
 - **Ссылки и подписки**: base64, список ссылок, JSON-конфиги панелей (3x-ui, Marzban, Remnawave). REALITY, пост-квантовое шифрование VLESS, xhttp, gRPC, ws, httpupgrade, raw с HTTP-маскировкой. Трафик и срок подписки, автообновление.
 - **Российские сайты — напрямую**: geosite:category-ru, .ru/.su/.рф и geoip:ru идут мимо сервера, банки и Госуслуги видят российский IP. Свои списки «напрямую / через сервер / блок», блокировка рекламы.
-- **Задержка** — настоящий запрос через каждый сервер; режим «Авто: самый быстрый» сам переключается при падении сервера.
-- **Нарезка ClientHello к серверу** — если сам сервер режут по SNI.
+- **Задержка** — настоящий запрос через каждый сервер с включённым обходом (нарезка, прокси-обходчик, zapret2 — видно над списком); режим «Авто: самый быстрый» сам переключается при падении сервера.
+- **Нарезка ClientHello в xray** — если сам сервер режут по SNI.
+- **Xray через прокси-обходчик** — соединения к серверам режет прокси-обходчик, как мосты Tor.
+- **Xray и мосты Tor через zapret2** — отдельный winws2 только на адреса серверов Xray и мостов Tor (webtunnel, обычные): фейковые пакеты, которых не умеет нарезка. 45 стратегий Golden из [igareck/anti-dpi-for-russia](https://github.com/igareck/anti-dpi-for-russia). «Проверить задержку» и поиск мостов сами перепроверяют через zapret2 то, что молчит при открытом TCP (похоже на DPI), и включают его, если узлы ожили; «Подобрать» перебирает все стратегии на своих серверах или мостах. Остальной трафик не затрагивается, нагрузки на процессор нет.
 - SOCKS5/HTTP на `127.0.0.1:10820` (порт меняется); прокси-обходчик отправляет через Xray выбранные домены, списки zapret или весь трафик.
 - **Режим TUN** — весь трафик ПК через Xray, включая UDP, игры и программы без поддержки прокси. Встроенный TUN-вход Xray-core и адаптер [Wintun](https://www.wintun.net/): маршруты и защита от утечек DNS настраиваются сами, российские сайты и локальная сеть остаются напрямую. Нужны права администратора.
 
@@ -175,6 +177,7 @@ npm run tauri build
 
 - **[bol-van](https://github.com/bol-van)** — [zapret](https://github.com/bol-van/zapret) и [zapret2](https://github.com/bol-van/zapret2): движок `winws` / `winws2` и Lua-библиотеки.
 - **[kinlay0](https://github.com/kinlay0/zapret2-discord-youtube-strats)** — коллекция стратегий zapret2 (K-*).
+- **[igareck/anti-dpi-for-russia](https://github.com/igareck/anti-dpi-for-russia)** (GPL-3.0, Igor Krauch) — стратегии Golden и защита ActualTLS для обхода zapret2 к серверам Xray и мостам Tor (`src-tauri/addons/igareck`, импорт — `scripts/import-igareck-golden.py`).
 - **[Flowseal](https://github.com/Flowseal)** и контрибьюторы [zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — сборка, стратегии, списки и скрипты.
 - Авторы [PR #18202](https://github.com/Flowseal/zapret-discord-youtube/pull/18202) — перевод сборки на zapret2.
 - **[basil00/WinDivert](https://github.com/basil00/WinDivert)** — драйвер перехвата пакетов.

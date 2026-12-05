@@ -36,6 +36,7 @@ const xr: any = {
   selected: "auto",
   routing: { ru_direct: true, ads_block: false, direct: [], proxy: [], block: [] },
   fragment: false,
+  via_proxy: false,
   tun: false,
   enabled: false,
   subs: [{ id: "s1", name: "sub.example.com", url: "https://sub.example.com/sub/…", info: { upload: 23064, download: 69686, total: 0, expire: 0, update_hours: 12, title: "" }, updated: Math.floor(Date.now() / 1000) - 3600, error: null }],
@@ -70,6 +71,21 @@ const tor: any = {
   proxy_system: false,
   proxy_port: 8881,
   finding: false,
+};
+const srv: any = { config: { xray: false, tor: false, strategy: 1 }, running: false, strategy: null, targets: 0, error: null, picking: false, pick: [], pick_for: "", admin: true };
+xr.srvdpi = srv;
+tor.srvdpi = srv;
+const srvCatalog = [
+  [1, "fake + multisplit", "TS", "TLS-фейк (штатный SNI; TS=-1000) + multisplit (pos=1,midsld)"],
+  [14, "multisplit + multisplit", "TS", "Фейковый multisplit (TS=-1000) + multisplit"],
+  [21, "fake + multidisorder", "TS", "TLS-фейк + multidisorder (pos=2,midsld; seqovl=1)"],
+  [25, "Именованный hostfakesplit", "TS", "hostfakesplit (host=vk.com; TS=-1000)"],
+  [33, "Реальный ClientHello + fake + multisplit", "TS", "Реальный ClientHello (sni=google.com) + multisplit"],
+  [40, "Реальный ClientHello + fake + multisplit", "MD5", "Реальный ClientHello (MD5) + multisplit"],
+].map(([n, family, kind, name]) => ({ n, family, chain: String(family).replace(/^Реальный ClientHello \+ |^Именованный /, ""), kind, name, args: [], init: null }));
+const srvSync = () => {
+  const on = (srv.config.xray && xr.status.running) || (srv.config.tor && tor.status.running);
+  Object.assign(srv, { running: on, strategy: on ? srv.config.strategy : null, targets: on ? 2 : 0 });
 };
 const targets = ["DiscordMain", "DiscordGateway", "YouTubeWeb", "GoogleMain", "CloudflareWeb"];
 const mkRes = (file: string, ok: number) => ({
@@ -411,7 +427,33 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       net.allowed = !args.rules.enabled || !args.rules.networks.length || (args.rules.mode === "only") === args.rules.networks.includes("HomeWiFi");
       return structuredClone(net);
     case "xray_status":
+      srvSync();
       return structuredClone(xr);
+    case "srvdpi_catalog":
+      return structuredClone(srvCatalog);
+    case "srvdpi_set":
+      srv.config = { ...args.config };
+      srvSync();
+      return structuredClone(srv);
+    case "srvdpi_pick_stop":
+      srv.picking = false;
+      return;
+    case "srvdpi_pick": {
+      srv.picking = true;
+      srv.pick = [];
+      srv.pick_for = args.which;
+      for (const n of [0, ...(args.which === "xray" ? [1000, ...(xr.proxy_running && !xr.tun ? [1001] : [])] : []), ...srvCatalog.map((s) => s.n)]) {
+        await new Promise((r) => setTimeout(r, 700));
+        if (!srv.picking) break;
+        const alive = n === 0 ? 1 : n === 1000 ? 2 : n === 1001 ? 2 : [3, 2, 1, 3, 2, 3][srvCatalog.findIndex((s) => s.n === n)];
+        srv.pick.push({ n, alive, total: 3, avg_ms: alive ? 400 + Number(n) * 9 : null, error: n === 40 ? "winws2 сразу завершился" : null });
+      }
+      const best = srv.pick.filter((r: any) => r.n && r.n < 1000 && !r.error).sort((a: any, b: any) => b.alive - a.alive || a.avg_ms - b.avg_ms)[0];
+      if (best && best.alive > srv.pick[0].alive) srv.config = { ...srv.config, strategy: best.n, [args.which]: true };
+      srv.picking = false;
+      srvSync();
+      return structuredClone(srv);
+    }
     case "xray_start":
       xr.enabled = true;
       xr.status = { running: true, ready: true, port: xr.port, server: xr.selected === "auto" ? "авто: лучший из 3" : xr.servers.find((s: any) => s.id === xr.selected)?.name, error: null, uptime: 3 };
@@ -422,6 +464,7 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       return structuredClone(xr);
     case "xray_set":
       Object.assign(xr, { port: args.port, selected: args.selected, routing: args.routing, fragment: args.fragment });
+      if (args.viaProxy != null) xr.via_proxy = args.viaProxy;
       return structuredClone(xr);
     case "xray_add":
       if (/^https?:\/\//.test(args.text.trim())) {
@@ -445,7 +488,11 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       return structuredClone(xr);
     case "xray_test":
       await new Promise((r) => setTimeout(r, 1200));
-      xr.pings = Object.fromEntries(xr.servers.map((s: any, i: number) => [s.id, { id: s.id, ms: i === 2 ? null : 600 + i * 37, error: i === 2 ? "соединение оборвано — похоже на блокировку по DPI" : null }]));
+      {
+        const via = xr.via_proxy && !xr.tun && xr.proxy_running;
+        const z = srv.config.xray ? srv.config.strategy : null;
+        xr.pings = Object.fromEntries(xr.servers.map((s: any, i: number) => [s.id, { id: s.id, ms: 600 + i * 37, error: null, zapret: i === 2 ? 1 : z, revived: i === 2, proxy: via, fragment: xr.fragment && !via }]));
+      }
       return structuredClone(xr);
     case "xray_speed": {
       xr.speed_testing = true;
@@ -472,6 +519,7 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       if (args.scope) xr.scope = args.scope;
       return structuredClone(xr);
     case "tor_status":
+      srvSync();
       return structuredClone(tor);
     case "tor_start":
       tor.config = { ...args.config, enabled: true };

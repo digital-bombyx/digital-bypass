@@ -3,6 +3,7 @@
   import Segmented from "./Segmented.svelte";
   import Switch from "./Switch.svelte";
   import SubTabs from "./SubTabs.svelte";
+  import SrvDpi from "./SrvDpi.svelte";
   import More from "./More.svelte";
   import { onMount } from "svelte";
   import { api, on, type TorConfig, type TorStatus, type TorTransport, type TorScope, type BridgeReport, type BridgeProgress } from "$lib/api";
@@ -163,7 +164,7 @@
   const tierName = (n: string) =>
     ({ bridges: t("свои и найденные мосты", "own and found bridges"), custom: t("свои мосты", "own bridges"), direct: t("напрямую", "direct") })[n] ?? n;
   const stageName = (p: BridgeProgress) =>
-    p.stage === "download" ? t("скачиваю списки…", "downloading lists…") : p.stage === "tcp" ? t(`проверка адресов ${p.done}/${p.total}`, `checking addresses ${p.done}/${p.total}`) : t(`проверка мостов ${p.done}/${p.total} · найдено ${p.found}`, `checking bridges ${p.done}/${p.total} · found ${p.found}`);
+    p.stage === "download" ? t("скачиваю списки…", "downloading lists…") : p.stage === "zapret" ? t(`webtunnel молчат — пробую через zapret2: стратегия ${p.done + 1}/${p.total}`, `webtunnel bridges are silent — trying through zapret2: strategy ${p.done + 1}/${p.total}`) : p.stage === "tcp" ? t(`проверка адресов ${p.done}/${p.total}`, `checking addresses ${p.done}/${p.total}`) : t(`проверка мостов ${p.done}/${p.total} · найдено ${p.found}`, `checking bridges ${p.done}/${p.total} · found ${p.found}`);
   const short = (l: string) => {
     const w = l.split(" ");
     return w[0] === "webtunnel" ? `webtunnel ${(w.find((x) => x.startsWith("url=")) ?? "").replace(/^url=https?:\/\//, "").split("/")[0]}` : `${w[0]} ${w[1] ?? ""}`;
@@ -256,6 +257,8 @@
       </div>
     </More>
 
+    <SrvDpi which="tor" pickable view={st.srvdpi} onview={(v) => (st = { ...st!, srvdpi: v })} reload={async () => (await api.torStatus()).srvdpi} />
+
     <section class="card block note">
       <div class="label"><TriangleAlert size={11} /> {t("это не анонимность", "this is not anonymity")}</div>
       <p class="muted text">
@@ -302,6 +305,7 @@
         <div class="hint faint mono">
           {t(`проверено ${report.checked} из ${report.candidates} живых адресов за ${report.secs} с`, `checked ${report.checked} of ${report.candidates} live addresses in ${report.secs} s`)}
           {#each report.errors as e}<div class="err">{e}</div>{/each}
+          {#if report.zapret}<div class="warn">{t(`Часть мостов отвечает только через zapret2 (стратегия #${report.zapret}) — «мосты через zapret2» включены на вкладке Connect.`, `Some bridges answer only through zapret2 (strategy #${report.zapret}) — “bridges through zapret2” is on in the Connect tab.`)}</div>{/if}
         </div>
         {#if report.found.length}
           <div class="found mono">
@@ -309,6 +313,7 @@
               <div class="fr">
                 <span class="chip">{f.transport}</span>
                 <span class="ln" title={f.line}>{short(f.line)}</span>
+                {#if f.zapret}<span class="chip amber" title={t("отвечает только через zapret2 — он включён для мостов", "answers only through zapret2 — it is on for bridges")}>zapret2 #{f.zapret}</span>{/if}
                 <span class="ms">{f.ms} ms</span>
                 <button class="btn sm ghost" title={t("Скопировать строку", "Copy line")} onclick={() => copy(f.line, t("Мост скопирован", "Bridge copied"))}><Copy size={12} /></button>
               </div>

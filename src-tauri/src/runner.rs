@@ -198,7 +198,7 @@ impl Runner {
     }
 }
 
-fn pipe_to_log(stream: impl Read + Send + 'static, log: Arc<Mutex<VecDeque<String>>>) {
+pub(crate) fn pipe_to_log(stream: impl Read + Send + 'static, log: Arc<Mutex<VecDeque<String>>>) {
     std::thread::spawn(move || {
         let mut r = BufReader::new(stream);
         let mut buf = Vec::new();
@@ -218,7 +218,7 @@ fn pipe_to_log(stream: impl Read + Send + 'static, log: Arc<Mutex<VecDeque<Strin
 }
 
 /// Как :tcp_enable в service.bat: zapret требует включённых TCP timestamps.
-fn tcp_timestamps_enable() {
+pub(crate) fn tcp_timestamps_enable() {
     let netsh = crate::util::system32("netsh.exe");
     let _ = crate::util::run_hidden(&netsh, &["interface", "tcp", "set", "global", "timestamps=enabled"]);
 }

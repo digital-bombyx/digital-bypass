@@ -96,8 +96,10 @@ A client for your own VLESS, VMess, Trojan and Shadowsocks servers on the offici
 
 - **Links and subscriptions**: base64, plain link lists, panel JSON configs (3x-ui, Marzban, Remnawave). REALITY, VLESS post-quantum encryption, xhttp, gRPC, ws, httpupgrade, raw with HTTP obfuscation. Subscription traffic and expiry, auto-update.
 - **Russian sites go direct**: geosite:category-ru, .ru/.su/.рф and geoip:ru bypass the server. Your own direct / proxy / block lists, ad blocking.
-- **Latency** is a real request through each server; "Auto: the fastest" switches by itself when a server fails.
-- **ClientHello splitting to the server** — when the server itself is cut by SNI.
+- **Latency** is a real request through each server with the enabled bypass (splitting, bypass proxy, zapret2 — shown above the list); "Auto: the fastest" switches by itself when a server fails.
+- **ClientHello splitting in xray** — when the server itself is cut by SNI.
+- **Xray through the bypass proxy** — connections to the servers are split by the bypass proxy, like Tor bridges.
+- **Xray and Tor bridges through zapret2** — a separate winws2 only on the addresses of Xray servers and Tor bridges (webtunnel, vanilla): fake packets that splitting cannot do. 45 Golden strategies from [igareck/anti-dpi-for-russia](https://github.com/igareck/anti-dpi-for-russia). "Test latency" and the bridge search recheck through zapret2 whatever stays silent while TCP opens (looks like DPI) and turn it on if nodes come alive; "Pick" tries every strategy on your own servers or bridges. Other traffic is untouched, no CPU load.
 - SOCKS5/HTTP on `127.0.0.1:10820` (configurable); the bypass proxy sends chosen domains, the zapret lists or all traffic through Xray.
 - **TUN mode** — all PC traffic through Xray, including UDP, games and apps without proxy support. Xray-core's built-in TUN inbound and a [Wintun](https://www.wintun.net/) adapter: routes and DNS leak protection are set up automatically, Russian sites and the local network stay direct. Needs administrator rights.
 
@@ -193,6 +195,7 @@ Bugs and suggestions are also welcome in [Issues](https://github.com/digital-bom
 
 - **[bol-van](https://github.com/bol-van)** — [zapret](https://github.com/bol-van/zapret) and [zapret2](https://github.com/bol-van/zapret2).
 - **[kinlay0](https://github.com/kinlay0/zapret2-discord-youtube-strats)** — a collection of zapret2 strategies (K-*).
+- **[igareck/anti-dpi-for-russia](https://github.com/igareck/anti-dpi-for-russia)** (GPL-3.0, Igor Krauch) — Golden strategies and the ActualTLS guard for the zapret2 bypass to Xray servers and Tor bridges (`src-tauri/addons/igareck`, imported by `scripts/import-igareck-golden.py`).
 - **[Flowseal](https://github.com/Flowseal)** and the [zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) contributors.
 - Authors of [PR #18202](https://github.com/Flowseal/zapret-discord-youtube/pull/18202) — the zapret2 port.
 - **[basil00/WinDivert](https://github.com/basil00/WinDivert)**, **[hyperion-cs/dpi-checkers](https://github.com/hyperion-cs/dpi-checkers)**.

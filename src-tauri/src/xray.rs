@@ -88,6 +88,12 @@ pub struct Config {
     pub routing: Routing,
     /// Нарезка ClientHello к серверу (finalmask fragment) — если сервер режут по SNI.
     pub fragment: bool,
+    /// Подключаться к серверам через прокси-обходчик (его нарезка, как у Tor).
+    /// В режиме TUN не действует: соединения прокси-обходчика ушли бы в TUN — петля.
+    pub via_proxy: bool,
+    /// Порт работающего прокси-обходчика, если `via_proxy` (ставит приложение при запуске).
+    #[serde(skip)]
+    pub via_port: Option<u16>,
     /// Режим TUN: весь трафик ПК (TCP и UDP) через Xray, не только через прокси.
     pub tun: bool,
     pub enabled: bool,
@@ -96,7 +102,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         // 10808/10809 обычно заняты v2rayN — берём свой порт.
-        Config { port: 10820, subs: Vec::new(), servers: Vec::new(), selected: AUTO.into(), routing: Routing::default(), fragment: false, tun: false, enabled: false }
+        Config { port: 10820, subs: Vec::new(), servers: Vec::new(), selected: AUTO.into(), routing: Routing::default(), fragment: false, via_proxy: false, via_port: None, tun: false, enabled: false }
     }
 }
 
@@ -143,7 +149,29 @@ fn rule(out: &str, dom: Vec<String>, ip: Vec<String>, balancer: bool) -> Vec<Val
 }
 
 /// Соединение с тегом; теги цепочки — с префиксом, ссылки dialerProxy переписаны.
-fn tagged(e: &Entry, tag: &str, fragment: bool) -> Vec<Value> {
+/// Как подключаться к серверу: нарезка в xray, через прокси-обходчик.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Dial {
+    pub fragment: bool,
+    /// Порт прокси-обходчика.
+    pub via: Option<u16>,
+}
+
+impl Dial {
+    pub fn of(cfg: &Config) -> Dial {
+        Dial { fragment: cfg.fragment, via: cfg.via_port.filter(|_| cfg.via_proxy && !cfg.tun) }
+    }
+}
+
+/// Выход SOCKS на прокси-обходчик (dialerProxy соединений к серверам).
+const VIA_TAG: &str = "via-bypass";
+
+fn via_outbound(port: u16) -> Value {
+    json!({ "tag": VIA_TAG, "protocol": "socks", "settings": { "servers": [{ "address": "127.0.0.1", "port": port }] } })
+}
+
+fn tagged(e: &Entry, tag: &str, dial: Dial) -> Vec<Value> {
+    let fragment = dial.fragment;
     let mut main = e.server.outbound.clone();
     main["tag"] = json!(tag);
     let mut out = Vec::new();
@@ -160,7 +188,12 @@ fn tagged(e: &Entry, tag: &str, fragment: bool) -> Vec<Value> {
         }
         out.push(c);
     }
-    // Нарезка первого пакета к серверу — только если у сервера своей нет и нет цепочки.
+    // Через прокси-обходчик: соединение к серверу (первый прыжок) — его SOCKS.
+    if dial.via.is_some() && main["streamSettings"]["sockopt"]["dialerProxy"].is_null() && e.server.chain.is_empty() {
+        main["streamSettings"]["sockopt"]["dialerProxy"] = json!(VIA_TAG);
+    }
+    // Нарезка первого пакета к серверу — только если у сервера своей нет и нет цепочки
+    // (и не через прокси-обходчик: он режет сам).
     let ss = &main["streamSettings"];
     let tls = matches!(ss["security"].as_str(), Some("tls" | "reality"));
     if fragment && tls && ss["finalmask"].is_null() && ss["sockopt"]["dialerProxy"].is_null() {
@@ -198,10 +231,13 @@ pub fn build(cfg: &Config, selected: &[&Entry], auto: bool) -> Value {
     let mut outbounds: Vec<Value> = Vec::new();
     if balancer {
         for (i, e) in selected.iter().enumerate() {
-            outbounds.extend(tagged(e, &format!("p{i}"), cfg.fragment));
+            outbounds.extend(tagged(e, &format!("p{i}"), Dial::of(cfg)));
         }
     } else if let Some(e) = selected.first() {
-        outbounds.extend(tagged(e, "proxy", cfg.fragment));
+        outbounds.extend(tagged(e, "proxy", Dial::of(cfg)));
+    }
+    if let Some(p) = Dial::of(cfg).via {
+        outbounds.push(via_outbound(p));
     }
     outbounds.push(json!({ "tag": "direct", "protocol": "freedom" }));
     outbounds.push(json!({ "tag": "block", "protocol": "blackhole" }));
@@ -267,14 +303,18 @@ pub fn build(cfg: &Config, selected: &[&Entry], auto: bool) -> Value {
 }
 
 /// Конфиг проверки задержки: по входу SOCKS на сервер, без своих правил.
-pub fn build_test(entries: &[&Entry], ports: &[u16]) -> Value {
+/// `dial` — нарезка и прокси-обходчик, как в рабочем конфиге.
+pub fn build_test(entries: &[&Entry], ports: &[u16], dial: Dial) -> Value {
     let mut inbounds = Vec::new();
     let mut outbounds = Vec::new();
     let mut rules = Vec::new();
     for (i, (e, p)) in entries.iter().zip(ports).enumerate() {
         inbounds.push(json!({ "tag": format!("t{i}"), "listen": "127.0.0.1", "port": p, "protocol": "socks", "settings": { "udp": false } }));
-        outbounds.extend(tagged(e, &format!("o{i}"), false));
+        outbounds.extend(tagged(e, &format!("o{i}"), dial));
         rules.push(json!({ "type": "field", "inboundTag": [format!("t{i}")], "outboundTag": format!("o{i}") }));
+    }
+    if let Some(p) = dial.via {
+        outbounds.push(via_outbound(p));
     }
     json!({ "log": { "loglevel": "warning" }, "inbounds": inbounds, "outbounds": outbounds, "routing": { "rules": rules } })
 }
@@ -548,6 +588,18 @@ pub struct Ping {
     /// мс до ответа generate_204 через сервер; None — не ответил.
     pub ms: Option<u64>,
     pub error: Option<String>,
+    /// Проверено через zapret2 с этой стратегией.
+    #[serde(default)]
+    pub zapret: Option<u32>,
+    /// Ответил только благодаря zapret2 (без него молчал).
+    #[serde(default)]
+    pub revived: bool,
+    /// Проверено через прокси-обходчик.
+    #[serde(default)]
+    pub proxy: bool,
+    /// Проверено с нарезкой в xray.
+    #[serde(default)]
+    pub fragment: bool,
 }
 
 fn free_port() -> Option<u16> {
@@ -562,9 +614,9 @@ struct TestXray {
 }
 
 impl TestXray {
-    fn start(dir: &Path, work: &Path, entries: &[&Entry]) -> Result<TestXray, String> {
+    fn start(dir: &Path, work: &Path, entries: &[&Entry], dial: Dial) -> Result<TestXray, String> {
         let ports: Vec<u16> = entries.iter().map(|_| free_port()).collect::<Option<_>>().ok_or("no free port")?;
-        let conf = build_test(entries, &ports);
+        let conf = build_test(entries, &ports, dial);
         std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
         let path = work.join("xray-test.json");
         std::fs::write(&path, serde_json::to_vec(&conf).unwrap_or_default()).map_err(|e| e.to_string())?;
@@ -592,11 +644,11 @@ impl Drop for TestXray {
 }
 
 /// Настоящая задержка: один xray с входом на каждый сервер, запрос через каждый.
-pub fn test(dir: &Path, work: &Path, entries: &[&Entry], timeout: u32) -> Result<Vec<Ping>, String> {
+pub fn test(dir: &Path, work: &Path, entries: &[&Entry], timeout: u32, dial: Dial) -> Result<Vec<Ping>, String> {
     if entries.is_empty() {
         return Ok(vec![]);
     }
-    let tx = TestXray::start(dir, work, entries)?;
+    let tx = TestXray::start(dir, work, entries, dial)?;
     let ports = &tx.ports;
     let results: Mutex<HashMap<usize, Ping>> = Mutex::new(HashMap::new());
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -606,7 +658,7 @@ pub fn test(dir: &Path, work: &Path, entries: &[&Entry], timeout: u32) -> Result
                 let i = next.fetch_add(1, Ordering::SeqCst);
                 let Some(e) = entries.get(i) else { break };
                 let p = probe(ports[i], timeout);
-                results.lock().unwrap().insert(i, Ping { id: e.id.clone(), ms: p.as_ref().ok().copied(), error: p.err() });
+                results.lock().unwrap().insert(i, Ping { id: e.id.clone(), ms: p.as_ref().ok().copied(), error: p.err(), zapret: None, revived: false, proxy: dial.via.is_some(), fragment: dial.fragment && dial.via.is_none() });
             });
         }
     });
@@ -632,11 +684,11 @@ pub struct Speed {
 
 /// Скорость загрузки через каждый сервер — по очереди, чтобы замеры не делили канал.
 /// `on` получает результат сразу, `stop` прерывает между серверами.
-pub fn speed_test(dir: &Path, work: &Path, entries: &[&Entry], secs: u32, stop: &dyn Fn() -> bool, on: &dyn Fn(Speed)) -> Result<(), String> {
+pub fn speed_test(dir: &Path, work: &Path, entries: &[&Entry], secs: u32, dial: Dial, stop: &dyn Fn() -> bool, on: &dyn Fn(Speed)) -> Result<(), String> {
     if entries.is_empty() {
         return Ok(());
     }
-    let tx = TestXray::start(dir, work, entries)?;
+    let tx = TestXray::start(dir, work, entries, dial)?;
     for (e, port) in entries.iter().zip(&tx.ports) {
         if stop() {
             break;
@@ -720,6 +772,15 @@ mod tests {
         assert_eq!(v["inbounds"][0]["protocol"], "mixed");
         assert_eq!(v["outbounds"][0]["tag"], "proxy");
         assert_eq!(v["outbounds"][0]["streamSettings"]["finalmask"]["tcp"][0]["type"], "fragment");
+        // Через прокси-обходчик: dialerProxy на его SOCKS, своя нарезка не нужна; в TUN — нет.
+        let mut cv = c.clone();
+        (cv.via_proxy, cv.via_port) = (true, Some(8881));
+        let vv = build(&cv, &sel, auto);
+        assert_eq!(vv["outbounds"][0]["streamSettings"]["sockopt"]["dialerProxy"], VIA_TAG);
+        assert!(vv["outbounds"][0]["streamSettings"]["finalmask"].is_null());
+        assert!(vv["outbounds"].as_array().unwrap().iter().any(|o| o["tag"] == VIA_TAG && o["settings"]["servers"][0]["port"] == 8881));
+        cv.tun = true;
+        assert!(build(&cv, &sel, auto)["outbounds"][0]["streamSettings"]["sockopt"]["dialerProxy"].is_null());
         let rules = v["routing"]["rules"].as_array().unwrap();
         assert_eq!(rules[0]["outboundTag"], "block");
         assert!(rules.iter().any(|r| r["domain"] == json!(["domain:example.org"]) && r["outboundTag"] == "direct"));
@@ -844,7 +905,7 @@ mod tests {
         apply_sub(&mut c, "s", servers);
         let work = std::env::temp_dir().join("digital-bypass-xray-test");
         let entries: Vec<&Entry> = c.servers.iter().collect();
-        for p in test(&dir, &work, &entries, 10).unwrap() {
+        for p in test(&dir, &work, &entries, 10, Dial::default()).unwrap() {
             let name = &c.servers.iter().find(|e| e.id == p.id).unwrap().server.name;
             println!("{:>6} {name} {}", p.ms.map(|m| format!("{m} ms")).unwrap_or("—".into()), p.error.unwrap_or_default());
         }

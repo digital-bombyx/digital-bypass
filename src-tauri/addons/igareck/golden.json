@@ -1,0 +1,580 @@
+{
+ "source": "igareck/anti-dpi-for-russia",
+ "version": "20261023_public_v1",
+ "strategies": [
+  {
+   "n": 1,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "TLS-фейк (штатный SNI; TS=-1000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": null
+  },
+  {
+   "n": 2,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "TLS-фейк (штатный SNI; TS=-1000) + multisplit (ClientHello по частям; pos=1,midsld,1220)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld,1220"
+   ],
+   "init": null
+  },
+  {
+   "n": 3,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "TLS-фейк (штатный SNI; TS=-1000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": null
+  },
+  {
+   "n": 4,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "TLS-фейк (SNI=dl.google.com; TS=-1000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=public_tls_pattern:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=dl.google.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 5,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "TLS-фейк (SNI=dl.google.com; TS=-1000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=public_tls_pattern:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=dl.google.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 6,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "SEQ",
+   "name": "TLS-фейк (SNI=dl.google.com; SEQ=1000000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=public_tls_pattern:tcp_seq=1000000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=dl.google.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 7,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "TLS-фейк (SNI=open.spotify.com; TS=-1000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=public_tls_pattern:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=open.spotify.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 8,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "TLS-фейк (SNI=open.spotify.com; TS=-1000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=public_tls_pattern:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=open.spotify.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 9,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "SEQ",
+   "name": "TLS-фейк (SNI=open.spotify.com; SEQ=1000000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=public_tls_pattern:tcp_seq=1000000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=open.spotify.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 10,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "SEQ",
+   "name": "TLS-фейк (SNI=open.spotify.com; SEQ=1000000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=public_tls_pattern:tcp_seq=1000000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=open.spotify.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 11,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "SEQ",
+   "name": "TLS-фейк (SNI=dl.google.com; SEQ=1000000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=public_tls_pattern:tcp_seq=1000000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=dl.google.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 12,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS+SEQ",
+   "name": "TLS-фейк (штатный SNI; SEQ=1000000; TS=-1000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:tcp_seq=1000000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": null
+  },
+  {
+   "n": 13,
+   "family": "fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS+SEQ",
+   "name": "TLS-фейк (штатный SNI; SEQ=1000000; TS=-1000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:tcp_seq=1000000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": null
+  },
+  {
+   "n": 14,
+   "family": "multisplit + multisplit",
+   "chain": "multisplit + multisplit",
+   "kind": "TS",
+   "name": "Разделённый TLS-фейк (штатный SNI; TS=-1000; pos=2; nodrop) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=multisplit:blob=fake_default_tls:tcp_ts=-1000:pos=2:nodrop:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": null
+  },
+  {
+   "n": 15,
+   "family": "multisplit + multisplit",
+   "chain": "multisplit + multisplit",
+   "kind": "TS",
+   "name": "Разделённый TLS-фейк (штатный SNI; TS=-1000; pos=2; nodrop) + multisplit (ClientHello по частям; pos=1,midsld,1220)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=multisplit:blob=fake_default_tls:tcp_ts=-1000:pos=2:nodrop:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld,1220"
+   ],
+   "init": null
+  },
+  {
+   "n": 16,
+   "family": "multisplit + multisplit",
+   "chain": "multisplit + multisplit",
+   "kind": "TS",
+   "name": "Разделённый TLS-фейк (штатный SNI; TS=-1000; pos=2; nodrop) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=multisplit:blob=fake_default_tls:tcp_ts=-1000:pos=2:nodrop:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": null
+  },
+  {
+   "n": 17,
+   "family": "multisplit + multisplit",
+   "chain": "multisplit + multisplit",
+   "kind": "TS",
+   "name": "Разделённый TLS-фейк (SNI=dl.google.com; TS=-1000; pos=2; nodrop) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=multisplit:blob=public_tls_pattern:tcp_ts=-1000:pos=2:nodrop:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=dl.google.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 18,
+   "family": "multisplit + multisplit",
+   "chain": "multisplit + multisplit",
+   "kind": "TS",
+   "name": "Разделённый TLS-фейк (SNI=open.spotify.com; TS=-1000; pos=2; nodrop) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=multisplit:blob=public_tls_pattern:tcp_ts=-1000:pos=2:nodrop:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=open.spotify.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 19,
+   "family": "multisplit + multisplit",
+   "chain": "multisplit + multisplit",
+   "kind": "TS",
+   "name": "Разделённый TLS-фейк (SNI=open.spotify.com; TS=-1000; pos=2; nodrop) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=multisplit:blob=public_tls_pattern:tcp_ts=-1000:pos=2:nodrop:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=open.spotify.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 20,
+   "family": "multisplit + multisplit",
+   "chain": "multisplit + multisplit",
+   "kind": "TS",
+   "name": "Разделённый TLS-фейк (SNI=dl.google.com; TS=-1000; pos=2; nodrop) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=multisplit:blob=public_tls_pattern:tcp_ts=-1000:pos=2:nodrop:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": "public_tls_pattern=assert(tls_mod(fake_default_tls,'sni=dl.google.com'),'experimental TLS SNI failed')"
+  },
+  {
+   "n": 21,
+   "family": "fake + multidisorder",
+   "chain": "fake + multidisorder",
+   "kind": "TS",
+   "name": "TLS-фейк (штатный SNI; TS=-1000) + multidisorder (ClientHello в обратном порядке; pos=2,midsld; seqovl=1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multidisorder:pos=2,midsld:seqovl=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 22,
+   "family": "Именованный hostfakesplit",
+   "chain": "hostfakesplit",
+   "kind": "TS",
+   "name": "hostfakesplit (фейковые вставки в SNI; host=google.com; TS=-1000)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=hostfakesplit:host=google.com:tcp_ts=-1000:repeats=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 23,
+   "family": "Именованный hostfakesplit",
+   "chain": "hostfakesplit",
+   "kind": "MD5",
+   "name": "hostfakesplit (фейковые вставки в SNI; host=google.com; TCP MD5)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=hostfakesplit:host=google.com:tcp_md5:repeats=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 24,
+   "family": "Именованный hostfakesplit",
+   "chain": "hostfakesplit",
+   "kind": "TS",
+   "name": "hostfakesplit (фейковые вставки в SNI; host=4pda.to; TS=-1000)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=hostfakesplit:host=4pda.to:tcp_ts=-1000:repeats=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 25,
+   "family": "Именованный hostfakesplit",
+   "chain": "hostfakesplit",
+   "kind": "TS",
+   "name": "hostfakesplit (фейковые вставки в SNI; host=vk.com; TS=-1000)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=hostfakesplit:host=vk.com:tcp_ts=-1000:repeats=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 26,
+   "family": "Именованный hostfakesplit",
+   "chain": "hostfakesplit",
+   "kind": "MD5",
+   "name": "hostfakesplit (фейковые вставки в SNI; host=vk.com; TCP MD5)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=hostfakesplit:host=vk.com:tcp_md5:repeats=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 27,
+   "family": "Именованный hostfakesplit",
+   "chain": "hostfakesplit",
+   "kind": "MD5",
+   "name": "hostfakesplit (фейковые вставки в SNI; host=w3.org; TCP MD5)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=hostfakesplit:host=w3.org:tcp_md5:repeats=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 28,
+   "family": "Именованный hostfakesplit",
+   "chain": "hostfakesplit",
+   "kind": "TS",
+   "name": "hostfakesplit (фейковые вставки в SNI; host=icloud.com; TS=-1000)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=hostfakesplit:host=icloud.com:tcp_ts=-1000:repeats=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 29,
+   "family": "Именованный hostfakesplit",
+   "chain": "hostfakesplit",
+   "kind": "TS",
+   "name": "hostfakesplit (фейковые вставки в SNI; host=yandex.ru; TS=-1000)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=hostfakesplit:host=yandex.ru:tcp_ts=-1000:repeats=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 30,
+   "family": "Именованный hostfakesplit",
+   "chain": "hostfakesplit",
+   "kind": "MD5",
+   "name": "hostfakesplit (фейковые вставки в SNI; host=yandex.ru; TCP MD5)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=hostfakesplit:host=yandex.ru:tcp_md5:repeats=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 31,
+   "family": "Именованный hostfakesplit",
+   "chain": "hostfakesplit",
+   "kind": "TS",
+   "name": "hostfakesplit (фейковые вставки в SNI; host=w3.org; TS=-1000)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=hostfakesplit:host=w3.org:tcp_ts=-1000:repeats=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 32,
+   "family": "Именованный hostfakesplit",
+   "chain": "hostfakesplit",
+   "kind": "MD5",
+   "name": "hostfakesplit (фейковые вставки в SNI; host=icloud.com; TCP MD5)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=hostfakesplit:host=icloud.com:tcp_md5:repeats=1"
+   ],
+   "init": null
+  },
+  {
+   "n": 33,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=google.com; TS=-1000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=google.com:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": null
+  },
+  {
+   "n": 34,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=google.com; TS=-1000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=google.com:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": null
+  },
+  {
+   "n": 35,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=4pda.to; TS=-1000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=4pda.to:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": null
+  },
+  {
+   "n": 36,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=4pda.to; TS=-1000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=4pda.to:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": null
+  },
+  {
+   "n": 37,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=vk.com; TS=-1000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=vk.com:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": null
+  },
+  {
+   "n": 38,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=vk.com; TS=-1000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=vk.com:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": null
+  },
+  {
+   "n": 39,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=w3.org; TS=-1000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=w3.org:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": null
+  },
+  {
+   "n": 40,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=w3.org; TS=-1000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=w3.org:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": null
+  },
+  {
+   "n": 41,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=yandex.ru; TS=-1000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=yandex.ru:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": null
+  },
+  {
+   "n": 42,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=www.microsoft.com; TS=-1000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=www.microsoft.com:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": null
+  },
+  {
+   "n": 43,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=yandex.ru; TS=-1000) + multisplit (ClientHello по частям; pos=1,midsld)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=yandex.ru:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,midsld"
+   ],
+   "init": null
+  },
+  {
+   "n": 44,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=icloud.com; TS=-1000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=icloud.com:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": null
+  },
+  {
+   "n": 45,
+   "family": "Реальный ClientHello + fake + multisplit",
+   "chain": "fake + multisplit",
+   "kind": "TS",
+   "name": "Фейк из текущего ClientHello (SNI=www.microsoft.com; TS=-1000) + multisplit (ClientHello по частям; pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1)",
+   "args": [
+    "--payload=tls_client_hello",
+    "--lua-desync=fake:blob=reasm_data:tls_mod=sni=www.microsoft.com:tcp_ts=-1000:repeats=1",
+    "--lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1"
+   ],
+   "init": null
+  }
+ ]
+}

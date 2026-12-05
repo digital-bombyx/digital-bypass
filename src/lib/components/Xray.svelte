@@ -4,6 +4,7 @@
   import Switch from "./Switch.svelte";
   import SubTabs from "./SubTabs.svelte";
   import More from "./More.svelte";
+  import SrvDpi from "./SrvDpi.svelte";
   import { XRAY_CATALOG, type CatalogSub } from "$lib/xrayCatalog";
   import { onMount } from "svelte";
   import { api, on, type XrayStatus, type XrayRouting, type TorScope } from "$lib/api";
@@ -78,9 +79,9 @@
     const r = running ? await act(() => api.xrayStop(), t("Xray выключен", "Xray is off")) : await act(() => api.xrayStart(), t("Xray включён", "Xray is on"));
     if (r) sync(r);
   }
-  async function set(p: { port?: number; selected?: string; routing?: XrayRouting; fragment?: boolean }, msg?: string) {
+  async function set(p: { port?: number; selected?: string; routing?: XrayRouting; fragment?: boolean; via_proxy?: boolean }, msg?: string) {
     if (!st) return;
-    const r = await act(() => api.xraySet(p.port ?? st!.port, p.selected ?? st!.selected, p.routing ?? st!.routing, p.fragment ?? st!.fragment), msg);
+    const r = await act(() => api.xraySet(p.port ?? st!.port, p.selected ?? st!.selected, p.routing ?? st!.routing, p.fragment ?? st!.fragment, p.via_proxy), msg);
     if (r) sync(r);
   }
   async function add() {
@@ -100,7 +101,10 @@
   async function test() {
     testing = true;
     try {
-      sync(await api.xrayTest());
+      const r = await api.xrayTest();
+      sync(r);
+      const z = Object.values(r.pings).filter((p) => p.zapret);
+      if (z.length) toast(t(`Через zapret2 ожили серверов: ${z.length} (стратегия #${z[0].zapret}) — «xray через zapret2» включён`, `Servers revived through zapret2: ${z.length} (strategy #${z[0].zapret}) — “xray through zapret2” is on`), "ok");
     } catch (e) {
       toast(String(e));
     }
@@ -185,6 +189,20 @@
     const keys = [...st.subs.map((s) => s.id), null];
     return keys.map((k) => ({ key: k, items: st!.servers.filter((s) => s.sub === k) })).filter((g) => g.items.length);
   });
+  // Чем шла проверка задержки: по последним итогам, а до первой проверки — по настройкам.
+  const pinged = $derived(!!st && Object.keys(st.pings).length > 0);
+  const via = $derived.by(() => {
+    if (!st) return [];
+    const ps = Object.values(st.pings);
+    const proxy = pinged ? ps.some((p) => p.proxy) : st.via_proxy && !st.tun && st.proxy_running;
+    const frag = pinged ? ps.some((p) => p.fragment) : st.fragment && !proxy;
+    const z = pinged ? (ps.find((p) => p.zapret && !p.revived)?.zapret ?? null) : st.srvdpi.config.xray ? st.srvdpi.config.strategy : null;
+    const out: { k: string; label: string; cls: string; title: string }[] = [];
+    if (proxy) out.push({ k: "proxy", label: t("прокси-обходчик", "bypass proxy"), cls: "sage", title: t("Xray ходит к серверам через прокси-обходчик", "Xray reaches servers through the bypass proxy") });
+    if (frag) out.push({ k: "frag", label: t("нарезка в xray", "splitting in xray"), cls: "", title: "finalmask fragment" });
+    if (z) out.push({ k: "z", label: `zapret2 #${z}`, cls: "amber", title: t("свой winws2 на адреса серверов", "a separate winws2 on the server addresses") });
+    return out;
+  });
   const pingClass = (ms: number | null | undefined) => (ms == null ? "bad" : ms < 400 ? "good" : ms < 900 ? "mid" : "slow");
   const scopes: { value: TorScope; label: () => string; hint: () => string }[] = [
     { value: "list", label: () => t("Только список", "List only"), hint: () => t("через Xray идут домены из списка ниже, остальное — как обычно", "the domains below go through Xray, the rest as usual") },
@@ -205,7 +223,7 @@
       tabs={[
         { id: "servers", label: "Servers", badge: running ? "on" : st.servers.length || null, title: t("Включение, подписки и серверы", "On/off, subscriptions and servers") },
         { id: "routing", label: "Routing", badge: st.scope !== "list" ? st.scope : null, title: t("Что идёт напрямую, что через сервер", "What goes direct and what through the server") },
-        { id: "connection", label: "Connection", badge: st.fragment ? "split" : null, title: t("Порт, нарезка к серверу, журнал", "Port, splitting to the server, log") },
+        { id: "connection", label: "Connection", badge: st.srvdpi.config.xray ? "zapret2" : st.via_proxy && !st.tun ? "proxy" : st.fragment ? "split" : null, title: t("Порт, нарезка к серверу, журнал", "Port, splitting to the server, log") },
       ]} />
     {#if sub === "servers"}
     <section class="card block hero">
@@ -308,6 +326,12 @@
             <button class="btn sm" disabled={testing || app.busy} onclick={speed} title={t("Скачать файл через каждый сервер и замерить скорость", "Download a file through each server and measure the speed")}>{#if speedRun}<Square size={11} /> {t("Стоп", "Stop")}{:else}<Download size={12} /> {t("Скорость", "Speed")}{/if}</button>
           </div>
         </div>
+        {#if via.length}
+          <div class="via mono">
+            <span class="faint">{pinged ? t("проверено через", "tested through") : t("проверка пойдёт через", "the test goes through")}</span>
+            {#each via as v (v.k)}<span class="chip {v.cls}" title={v.title}>{v.label}</span>{/each}
+          </div>
+        {/if}
         <button class="srv mono" class:on={st.selected === "auto"} disabled={app.busy} onclick={() => set({ selected: "auto" })}>
           <span class="dot"></span>
           <span class="nm">{t("Авто: самый быстрый", "Auto: the fastest")}</span>
@@ -325,6 +349,7 @@
                 <span class="chip">{s.transport}</span>
                 {#if sp}<span class="ms {speedClass(sp.mbps)}" title={sp.error ?? ""}>{sp.mbps != null ? `${sp.mbps} Mbps` : "—"}</span>
                 {:else if speedRun && p?.ms != null}<span class="ms faint">…</span>{/if}
+                {#if p?.revived}<span class="chip amber" title={t(`отвечает только через zapret2 (стратегия #${p.zapret}) — он включён для Xray`, `answers only through zapret2 (strategy #${p.zapret}) — it is on for Xray`)}>zapret2</span>{/if}
                 {#if p}<span class="ms {pingClass(p.ms)}">{p.ms != null ? `${p.ms} ms` : "—"}</span>{/if}
               </button>
               {#if !s.sub}<button class="btn sm ghost" title={t("Удалить", "Remove")} disabled={app.busy} onclick={() => removeServer(s.id)}><Trash2 size={12} /></button>{/if}
@@ -388,7 +413,21 @@
       <div class="label">{t("подключение", "connection")}</div>
       <div class="opt">
         <div>
-          <div class="label sub2">{t("нарезка clienthello к серверу", "split clienthello to the server")}</div>
+          <div class="label sub2">{t("xray через прокси-обходчик", "xray through the bypass proxy")}</div>
+          <div class="hint faint mono">
+            {t(
+              "Xray ходит к серверам через прокси-обходчик, а тот режет ClientHello своими приёмами (как мосты на вкладке Tor). Нужен включённый прокси-обходчик; в режиме TUN не работает. Включено — нарезка в xray ниже не применяется.",
+              "Xray reaches its servers through the bypass proxy, which splits the ClientHello its own way (like bridges on the Tor tab). Needs the bypass proxy running; does not work in TUN mode. When on, xray's own splitting below is not used.",
+            )}
+            {#if st.via_proxy && st.tun}<span class="warn"> {t("Сейчас TUN — не действует.", "TUN is on — not in effect.")}</span>
+            {:else if st.via_proxy && !st.proxy_running}<span class="warn"> {t("Прокси-обходчик выключен — Xray не запустится.", "The bypass proxy is off — Xray will not start.")}</span>{/if}
+          </div>
+        </div>
+        <Switch checked={st.via_proxy} disabled={app.busy} onchange={(v) => set({ via_proxy: v }, v ? t("Xray пойдёт через прокси-обходчик", "Xray goes through the bypass proxy") : t("Xray ходит к серверам напрямую", "Xray reaches servers directly"))} />
+      </div>
+      <div class="opt">
+        <div>
+          <div class="label sub2">{t("нарезка clienthello в xray", "clienthello splitting in xray")}</div>
           <div class="hint faint mono">{t("если сам сервер режут по SNI: первый пакет TLS уходит кусками (finalmask fragment). Для серверов, где нарезка уже задана в подписке, не меняется.", "if the server itself is cut by SNI: the first TLS packet goes in pieces (finalmask fragment). Servers that already set it in the subscription keep theirs.")}</div>
         </div>
         <Switch checked={st.fragment} disabled={app.busy} onchange={(v) => set({ fragment: v })} />
@@ -407,6 +446,8 @@
         <button class="btn sm" disabled={app.busy || portText === String(st.port)} onclick={() => set({ port: Number(portText) }, t("Порт сохранён", "Port saved"))}>{t("Сохранить", "Save")}</button>
       </div>
     </section>
+
+    <SrvDpi which="xray" pickable view={st.srvdpi} onview={(v) => (st = { ...st!, srvdpi: v })} reload={async () => (await api.xrayStatus()).srvdpi} />
 
     <details class="card block logbox" bind:open={showLog}>
       <summary class="mono"><ScrollText size={12} /> {t("журнал xray", "xray log")}{st.version ? ` · Xray ${st.version}` : ""}</summary>
@@ -590,6 +631,13 @@
   }
   .warn {
     color: var(--warn);
+  }
+  .via {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
   }
   .kind {
     min-width: 28px;
