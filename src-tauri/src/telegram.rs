@@ -330,22 +330,17 @@ pub fn worker_targets(cfg: &Config) -> Vec<(String, u16)> {
     v
 }
 
-/// Три открытых req_pq подряд через Worker: задержки ответов. Провайдер может
-/// пропустить первый обмен и заморозить соединение — тогда ответ один.
+/// Три открытых req_pq подряд через Worker, затем загрузка 256 КБ: задержки
+/// ответов, четвёртый элемент — загрузка прошла. Провайдер может пропустить
+/// первый обмен и заморозить соединение — тогда ответ один; может рвать на
+/// крупном пакете — тогда ответов три, без четвёртого.
 pub fn worker_answers(ip: IpAddr, host: &str) -> Option<Vec<u64>> {
     let (ws, mut buf) = Ws::connect(SocketAddr::new(ip, 443), host, "/apiws?dst=149.154.167.51&dc=2", false).ok()?;
     ws.tls.raw.set_read_timeout(Some(Duration::from_secs(4))).ok()?;
     ws.send(&[0xef]).ok()?;
     let mut out = Vec::new();
     for k in 0..3u64 {
-        let mut body = vec![0u8; 8];
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        body.extend_from_slice(&((now << 32) | (4 + 4 * k)).to_le_bytes());
-        body.extend_from_slice(&20u32.to_le_bytes());
-        body.extend_from_slice(&0xbe7e8ef1u32.to_le_bytes());
-        body.extend_from_slice(&random_bytes::<16>());
-        let mut p = vec![(body.len() / 4) as u8];
-        p.extend_from_slice(&body);
+        let p = req_pq_packet(k);
         let t = std::time::Instant::now();
         if ws.send(&p).is_err() {
             break;
@@ -367,24 +362,110 @@ pub fn worker_answers(ip: IpAddr, host: &str) -> Option<Vec<u64>> {
         }
         out.push(t.elapsed().as_millis() as u64);
     }
-    ws.tls.shutdown();
+    // Короткий обмен прошёл — теперь загрузка, как у фото: провайдер может рвать
+    // соединение на первом крупном пакете (issue #4), и тогда стратегия нужна,
+    // хотя три запроса проходят и без неё.
+    if out.len() == 3 && upload_survives(ws, buf) {
+        out.push(out[2]);
+    }
     Some(out)
 }
 
+/// Объём загрузки в проверке: 256 КБ сообщениями по 16 КБ, как у своего Worker'а.
+/// Проверок на адрес: три запроса и загрузка.
+const PROBE_STEPS: usize = 4;
+
+const UPLOAD_PROBE: usize = 256 * 1024;
+
+/// Поток req_pq объёмом `UPLOAD_PROBE`: отвечает ли дата-центр после того, как
+/// всё ушло. Замороженное или разорванное соединение ответов больше не даёт.
+fn upload_survives(ws: Ws, buf: Vec<u8>) -> bool {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let ws = ws.into_stream();
+    let t0 = std::time::Instant::now();
+    // Время последнего ответа от t0, мс (0 — не было).
+    let last = Arc::new(AtomicU64::new(0));
+    let (tls, l2) = (ws.tls.clone(), last.clone());
+    let _ = ws.tls.raw.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = ws.tls.raw.set_write_timeout(Some(Duration::from_secs(5)));
+    let reader = std::thread::spawn(move || {
+        let mut buf = buf;
+        loop {
+            while let Some((_, op, _, used)) = ws_parse(&buf) {
+                buf.drain(..used);
+                if op == 2 {
+                    l2.store(t0.elapsed().as_millis() as u64 + 1, Ordering::SeqCst);
+                }
+            }
+            if !tls.recv(&mut buf).is_ok_and(|n| n > 0) {
+                break;
+            }
+        }
+    });
+    let mut k = 3u64;
+    let mut batch = Vec::with_capacity(16 * 1024 + 64);
+    let mut sent = 0;
+    let ok = loop {
+        if sent >= UPLOAD_PROBE {
+            break true;
+        }
+        batch.clear();
+        while batch.len() < 16 * 1024 {
+            batch.extend_from_slice(&req_pq_packet(k));
+            k += 1;
+        }
+        if ws.send(&batch).is_err() {
+            break false;
+        }
+        sent += batch.len();
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let done = t0.elapsed().as_millis() as u64;
+    // Ответ, пришедший после конца загрузки, — соединение живо.
+    let mut alive = false;
+    if ok {
+        let _ = ws.send(&req_pq_packet(k));
+        let wait = std::time::Instant::now();
+        while wait.elapsed() < Duration::from_secs(5) {
+            if last.load(Ordering::SeqCst) > done {
+                alive = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    ws.tls.shutdown();
+    let _ = reader.join();
+    alive
+}
+
+/// Открытый req_pq_multi в abridged (номер k — для msg_id).
+fn req_pq_packet(k: u64) -> Vec<u8> {
+    let mut body = vec![0u8; 8];
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    body.extend_from_slice(&((now << 32) | (4 + 4 * k)).to_le_bytes());
+    body.extend_from_slice(&20u32.to_le_bytes());
+    body.extend_from_slice(&0xbe7e8ef1u32.to_le_bytes());
+    body.extend_from_slice(&random_bytes::<16>());
+    let mut p = vec![(body.len() / 4) as u8];
+    p.extend_from_slice(&body);
+    p
+}
+
 /// Проверка для подбора стратегии: первый свой Worker, до двух его адресов
-/// (как у прокси), по три запроса. (задержки ответивших, всего запросов).
+/// (как у прокси), по три запроса и загрузке. (задержки ответивших, всего проверок).
 pub fn worker_probe(cfg: &Config) -> (Vec<u64>, usize) {
     let Some((host, ips)) = probe_ips(cfg) else { return (vec![], 0) };
     let mut ms = Vec::new();
     for ip in &ips {
         ms.extend(worker_answers(*ip, &host).unwrap_or_default());
     }
-    (ms, ips.len() * 3)
+    (ms, ips.len() * PROBE_STEPS)
 }
 
 /// Сколько запросов в `worker_probe` (без самих запросов).
 pub fn worker_probe_total(cfg: &Config) -> usize {
-    probe_ips(cfg).map_or(0, |(_, ips)| ips.len() * 3)
+    probe_ips(cfg).map_or(0, |(_, ips)| ips.len() * PROBE_STEPS)
 }
 
 fn probe_ips(cfg: &Config) -> Option<(String, Vec<IpAddr>)> {
@@ -1617,7 +1698,7 @@ mod tests {
 
     /// Перебор стратегий zapret2 на адресах Worker'а (нужны права администратора):
     /// `TG_WORKER=… digital_bypass_lib-….exe live_tg_zapret_pick --ignored --nocapture`.
-    /// Пишет «n: ответов/3»; без обхода провайдер обычно пропускает только 1.
+    /// Пишет «n: пройдено/4» (три запроса и загрузка); без обхода провайдер пропускает 1 или 3.
     #[test]
     #[ignore]
     fn live_tg_zapret_pick() {
@@ -1635,7 +1716,7 @@ mod tests {
         let targets: Vec<SocketAddr> = ips.iter().map(|i| SocketAddr::new(*i, 443)).collect();
         println!("targets {targets:?}");
         let ip = ips[0];
-        println!("none: {:?}/3", worker_answers(ip, &host).map(|v| v.len()));
+        println!("none: {:?}/{PROBE_STEPS}", worker_answers(ip, &host).map(|v| v.len()));
         let only: Option<Vec<u32>> = std::env::var("TG_ONLY").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect());
         for st in crate::srvdpi::catalog() {
             if only.as_ref().is_some_and(|o| !o.contains(&st.n)) {
@@ -1650,7 +1731,7 @@ mod tests {
             };
             std::thread::sleep(Duration::from_millis(500));
             let r = worker_answers(ip, &host).map(|v| v.len());
-            println!("#{} {} {}: {:?}/3", st.n, st.chain, st.kind, r);
+            println!("#{} {} {}: {:?}/{PROBE_STEPS}", st.n, st.chain, st.kind, r);
             drop(shield);
         }
     }

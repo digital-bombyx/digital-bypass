@@ -1572,7 +1572,7 @@ fn srvdpi_pick(state: State<AppState>, which: Option<String>) -> R<SrvdpiView> {
         }
     };
     if tg_mode {
-        // Запросов в проверке: по три на каждый адрес Worker'а.
+        // Проверок: по три запроса и загрузке на каждый адрес Worker'а.
         total = telegram::worker_probe_total(&tgcfg);
     }
     // Xray: ещё строки «нарезка в xray» и «через прокси-обходчик» (если он работает) —

@@ -64,7 +64,7 @@
       const best = r.config.strategy;
       const won = r.pick.find((x) => x.n === best && x.n !== 0);
       const base = r.pick.filter((x) => isBase(x.n)).sort((a, b) => b.alive - a.alive)[0];
-      const what = which === "xray" ? t("серверов", "servers") : which === "tg" ? t("запросов", "requests") : t("мостов", "bridges");
+      const what = which === "xray" ? t("серверов", "servers") : which === "tg" ? t("проверок", "checks") : t("мостов", "bridges");
       if (won && base && won.alive > base.alive) toast(t(`Включена стратегия #${best}: отвечают ${won.alive} из ${won.total} ${what} (без обхода — ${base.alive})`, `Strategy #${best} is on: ${won.alive} of ${won.total} ${what} answer (without it — ${base.alive})`), "ok");
       else toast(t(`Ни одна стратегия не оживила больше ${what}, чем без обхода`, `No strategy brought more ${what} to life than going without it`));
     } catch (e) {
@@ -103,8 +103,8 @@
       <div class="hint faint mono">
         {which === "tg"
           ? t(
-              "Отдельный winws2 только на адреса своих Worker'ов: фейковые пакеты и нарезка ClientHello. Нужен, если провайдер замораживает WebSocket к workers.dev после первого обмена — Telegram пишет «online», но сообщения не уходят. Адреса Cloudflare общие: стратегия затронет и другие сайты на тех же адресах.",
-              "A separate winws2 only on the addresses of your own Workers: fake packets and ClientHello splitting. Needed when the ISP freezes the WebSocket to workers.dev after the first exchange — Telegram shows “online” but messages do not go out. Cloudflare addresses are shared: the strategy also touches other sites on the same addresses.",
+              "Отдельный winws2 только на адреса своих Worker'ов: фейковые пакеты и нарезка ClientHello. Нужен, если провайдер замораживает WebSocket к workers.dev после первого обмена (Telegram пишет «online», но сообщения не уходят) или рвёт его на загрузке фото и видео. Адреса Cloudflare общие: стратегия затронет и другие сайты на тех же адресах.",
+              "A separate winws2 only on the addresses of your own Workers: fake packets and ClientHello splitting. Needed when the ISP freezes the WebSocket to workers.dev after the first exchange (Telegram shows “online” but messages do not go out) or breaks it on photo and video uploads. Cloudflare addresses are shared: the strategy also touches other sites on the same addresses.",
             )
           : which === "xray"
           ? t(
@@ -157,8 +157,8 @@
         </div>
       {/each}
     </div>
-    {#if !picking && winner === null}<div class="hint faint mono">{which === "tg" ? t("Ни одна стратегия не помогла: провайдер не мешает Worker'у или режет его иначе.", "No strategy helped: the ISP does not interfere with the Worker or blocks it differently.") : which === "xray" ? t("Ни одна стратегия не оживила больше серверов, чем без обхода: на этой сети они не нужны.", "No strategy revived more servers than going without it: they are not needed on this network.") : t("Ни одна стратегия не оживила больше мостов, чем без обхода: на этой сети они не нужны.", "No strategy revived more bridges than going without it: they are not needed on this network.")}</div>{/if}
-    {#if picking}<div class="hint faint mono">{which === "tg" ? t("каждая стратегия — три запроса через Worker на каждый его адрес, это 3–5 минут", "each strategy means three requests through the Worker per address, this takes 3–5 minutes") : which === "xray" ? t("каждая стратегия — проверка задержки всех серверов, это несколько минут", "each strategy means a latency test of all servers, this takes a few minutes") : t("каждая стратегия — проверка всех мостов (до 16), это до 10 минут", "each strategy means checking every bridge (up to 16), this takes up to 10 minutes")}</div>{/if}
+    {#if !picking && winner === null}<div class="hint faint mono">{which === "tg" ? t("Ни одна стратегия не помогла: провайдер не мешает Worker'у или режет его иначе. Если загрузка фото всё равно обрывается — включите zapret2 со стратегией #1 вручную и проверьте.", "No strategy helped: the ISP does not interfere with the Worker or blocks it differently. If photo uploads still break, turn zapret2 on with strategy #1 manually and check.") : which === "xray" ? t("Ни одна стратегия не оживила больше серверов, чем без обхода: на этой сети они не нужны.", "No strategy revived more servers than going without it: they are not needed on this network.") : t("Ни одна стратегия не оживила больше мостов, чем без обхода: на этой сети они не нужны.", "No strategy revived more bridges than going without it: they are not needed on this network.")}</div>{/if}
+    {#if picking}<div class="hint faint mono">{which === "tg" ? t("каждая стратегия — три запроса и загрузка 256 КБ через Worker на каждый его адрес, это 4–6 минут", "each strategy means three requests and a 256 KB upload through the Worker per address, this takes 4–6 minutes") : which === "xray" ? t("каждая стратегия — проверка задержки всех серверов, это несколько минут", "each strategy means a latency test of all servers, this takes a few minutes") : t("каждая стратегия — проверка всех мостов (до 16), это до 10 минут", "each strategy means checking every bridge (up to 16), this takes up to 10 minutes")}</div>{/if}
   {/if}
   <div class="hint faint mono">{t("Стратегии: igareck/anti-dpi-for-russia (GPL-3.0), движок zapret2 bol-van.", "Strategies: igareck/anti-dpi-for-russia (GPL-3.0), zapret2 engine by bol-van.")}</div>
 </section>
