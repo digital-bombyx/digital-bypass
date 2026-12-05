@@ -203,6 +203,50 @@ fn tagged(e: &Entry, tag: &str, dial: Dial) -> Vec<Value> {
     out
 }
 
+/// Адрес, к которому Xray пускает VLESS без шифрования: частный IP, loopback,
+/// link-local, одно имя без точки и служебные зоны. Сверено с `xray run -test` 26.11.
+fn private_address(a: &str) -> bool {
+    let a = a.trim_matches(|c| c == '[' || c == ']');
+    if let Ok(ip) = a.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v) => v.is_private() || v.is_loopback() || v.is_link_local(),
+            std::net::IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80,
+        };
+    }
+    let a = a.trim_end_matches('.').to_ascii_lowercase();
+    match a.rsplit_once('.') {
+        None => true,
+        Some((_, tld)) => matches!(tld, "lan" | "local" | "localhost" | "internal" | "test" | "example" | "invalid"),
+    }
+}
+
+/// VLESS без TLS, REALITY и VLESS Encryption к публичному адресу: свежий Xray
+/// такой конфиг не загружает целиком.
+fn insecure_vless(ob: &Value) -> bool {
+    if ob["protocol"].as_str() != Some("vless") {
+        return false;
+    }
+    if matches!(ob["streamSettings"]["security"].as_str(), Some("tls" | "reality")) {
+        return false;
+    }
+    let s = &ob["settings"];
+    let (addr, enc) = match s["vnext"].get(0) {
+        Some(v) => (v["address"].as_str(), v["users"][0]["encryption"].as_str()),
+        None => (s["address"].as_str(), s["encryption"].as_str()),
+    };
+    matches!(enc, None | Some("" | "none")) && !private_address(addr.unwrap_or(""))
+}
+
+/// Почему сервер нельзя отдать Xray (None — можно).
+pub fn unusable(e: &Entry) -> Option<String> {
+    (insecure_vless(&e.server.outbound) || e.server.chain.iter().any(insecure_vless)).then(|| {
+        crate::tr!(
+            "VLESS без TLS и шифрования — Xray такие серверы запрещает, пропущен",
+            "VLESS without TLS or encryption — Xray forbids such servers, skipped"
+        )
+    })
+}
+
 /// Адаптер TUN: имя, подсеть (адрес адаптера — первый), адрес, на который Windows шлёт DNS.
 pub const TUN_NAME: &str = "digital-bypass";
 const TUN_GATEWAY: &str = "172.19.77.1/30";
@@ -513,12 +557,19 @@ fn select(cfg: &Config) -> Result<(Vec<&Entry>, bool, String), String> {
         return Err(crate::tr!("нет серверов — добавьте ссылку или подписку", "no servers — add a link or a subscription"));
     }
     if cfg.selected == AUTO {
-        let all: Vec<&Entry> = cfg.servers.iter().collect();
+        // Один запрещённый сервер в конфиге — и Xray не запускается целиком.
+        let all: Vec<&Entry> = cfg.servers.iter().filter(|e| unusable(e).is_none()).collect();
+        if all.is_empty() {
+            return Err(crate::tr!("все серверы — VLESS без TLS и шифрования, Xray такие запрещает", "all servers are VLESS without TLS or encryption, Xray forbids them"));
+        }
         let n = all.len();
         let label = if n == 1 { all[0].server.name.clone() } else { crate::tr!("авто: лучший из {n}", "auto: best of {n}") };
         return Ok((all, true, label));
     }
     let e = cfg.servers.iter().find(|e| e.id == cfg.selected).ok_or_else(|| crate::tr!("выбранного сервера больше нет — выберите другой", "the selected server is gone — pick another"))?;
+    if let Some(why) = unusable(e) {
+        return Err(format!("{}: {why}", e.server.name));
+    }
     Ok((vec![e], false, e.server.name.clone()))
 }
 
@@ -645,9 +696,24 @@ impl Drop for TestXray {
 
 /// Настоящая задержка: один xray с входом на каждый сервер, запрос через каждый.
 pub fn test(dir: &Path, work: &Path, entries: &[&Entry], timeout: u32, dial: Dial) -> Result<Vec<Ping>, String> {
+    // Запрещённые Xray серверы — сразу с причиной, иначе не запустится проверка всех.
+    let mut skipped: Vec<(usize, Ping)> = Vec::new();
+    let all = entries;
+    let entries: Vec<&Entry> = all
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match unusable(e) {
+            Some(why) => {
+                skipped.push((i, Ping { id: e.id.clone(), ms: None, error: Some(why), zapret: None, revived: false, proxy: false, fragment: false }));
+                None
+            }
+            None => Some(*e),
+        })
+        .collect();
     if entries.is_empty() {
-        return Ok(vec![]);
+        return Ok(skipped.into_iter().map(|(_, p)| p).collect());
     }
+    let entries = &entries[..];
     let tx = TestXray::start(dir, work, entries, dial)?;
     let ports = &tx.ports;
     let results: Mutex<HashMap<usize, Ping>> = Mutex::new(HashMap::new());
@@ -664,7 +730,12 @@ pub fn test(dir: &Path, work: &Path, entries: &[&Entry], timeout: u32, dial: Dia
     });
     drop(tx);
     let mut r = results.into_inner().unwrap();
-    Ok((0..entries.len()).filter_map(|i| r.remove(&i)).collect())
+    let mut out: Vec<Ping> = (0..entries.len()).filter_map(|i| r.remove(&i)).collect();
+    // Вернуть пропущенные на их места.
+    for (i, p) in skipped {
+        out.insert(i.min(out.len()), p);
+    }
+    Ok(out)
 }
 
 // ---------- проверка скорости ----------
@@ -685,10 +756,11 @@ pub struct Speed {
 /// Скорость загрузки через каждый сервер — по очереди, чтобы замеры не делили канал.
 /// `on` получает результат сразу, `stop` прерывает между серверами.
 pub fn speed_test(dir: &Path, work: &Path, entries: &[&Entry], secs: u32, dial: Dial, stop: &dyn Fn() -> bool, on: &dyn Fn(Speed)) -> Result<(), String> {
+    let entries: Vec<&Entry> = entries.iter().copied().filter(|e| unusable(e).is_none()).collect();
     if entries.is_empty() {
         return Ok(());
     }
-    let tx = TestXray::start(dir, work, entries, dial)?;
+    let tx = TestXray::start(dir, work, &entries, dial)?;
     for (e, port) in entries.iter().zip(&tx.ports) {
         if stop() {
             break;
@@ -840,6 +912,48 @@ mod tests {
         c.routing.ru_direct = false;
         let v = built(&c);
         assert!(v["dns"]["servers"].as_array().is_some_and(|s| !s.is_empty()));
+    }
+
+    #[test]
+    fn insecure_vless_skipped() {
+        for a in ["192.168.1.5", "10.0.0.1", "127.0.0.1", "169.254.1.1", "fd00::1", "localhost", "sub.localhost", "foo.lan", "host.local", "foo.internal", "single"] {
+            assert!(private_address(a), "{a}");
+        }
+        for a in ["1.2.3.4", "100.64.1.1", "example.com", "foo.ru", "foo.home", "2001:db8::1"] {
+            assert!(!private_address(a), "{a}");
+        }
+        let mut c = cfg_with(&[
+            &format!("vless://{U}@1.2.3.4:80?type=ws#Plain"),
+            &format!("vless://{U}@192.168.1.5:80#Lan"),
+            &format!("vless://{U}@a.ex:443?security=tls#Tls"),
+            &format!("vless://{U}@a.ex:443?security=none&encryption=mlkem768x25519plus.native.0rtt.KEY#Enc"),
+        ]);
+        let bad: Vec<bool> = c.servers.iter().map(|e| unusable(e).is_some()).collect();
+        assert_eq!(bad, [true, false, false, false]);
+        // «Авто» — без него; выбран он сам — понятная ошибка, а не отказ Xray.
+        let (sel, auto, _) = select(&c).unwrap();
+        assert!(auto && sel.len() == 3 && sel.iter().all(|e| e.server.name != "Plain"));
+        c.selected = c.servers[0].id.clone();
+        assert!(select(&c).unwrap_err().contains("Plain"));
+    }
+
+    /// Xray 26 принимает «Авто» с VLESS без шифрования в подписке и согласен с
+    /// `private_address`: `cargo test insecure_vless_matches_xray -- --ignored`.
+    #[test]
+    #[ignore]
+    fn insecure_vless_matches_xray() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("xray");
+        let path = std::env::temp_dir().join("db-vless-test.json");
+        for a in ["1.2.3.4", "100.64.1.1", "example.com", "foo.home", "192.168.1.5", "169.254.1.1", "localhost", "foo.lan", "foo.test", "single"] {
+            let c = cfg_with(&[&format!("vless://{U}@{a}:80#X")]);
+            std::fs::write(&path, serde_json::to_vec_pretty(&build_test(&[&c.servers[0]], &[1], Dial::default())).unwrap()).unwrap();
+            assert_eq!(check_config(&dir, &path).is_ok(), private_address(a), "{a}");
+        }
+        let c = cfg_with(&[&format!("vless://{U}@1.2.3.4:80?type=ws#Plain"), &format!("vless://{U}@a.ex:443?security=tls#Tls"), &format!("vless://{U}@b.ex:443?security=tls#Tls2")]);
+        let (sel, auto, _) = select(&c).unwrap();
+        std::fs::write(&path, serde_json::to_vec_pretty(&build(&c, &sel, auto)).unwrap()).unwrap();
+        check_config(&dir, &path).unwrap();
+        let _ = std::fs::remove_file(&path);
     }
 
     /// Xray принимает конфиг с TUN (`run -test` только разбирает его, адаптер не создаётся):

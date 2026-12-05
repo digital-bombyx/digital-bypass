@@ -1644,6 +1644,8 @@ struct XrayServerView {
     address: String,
     port: u16,
     transport: String,
+    /// Почему Xray этот сервер не примет (VLESS без шифрования) — он пропускается.
+    unusable: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1691,6 +1693,7 @@ fn xray_status_of(state: &AppState) -> XrayStatus {
                 address: e.server.address.clone(),
                 port: e.server.port,
                 transport: e.server.transport.clone(),
+                unusable: xray::unusable(e),
             })
             .collect(),
         port: c.port,
@@ -1995,7 +1998,7 @@ fn xray_test(state: State<AppState>) -> R<XrayStatus> {
     // Не ответили, но TCP до сервера открывается — похоже на DPI: перепроверить через zapret2.
     let silent: Vec<&xray::Entry> = {
         let ids: Vec<&str> = pings.iter().filter(|p| p.ms.is_none()).map(|p| p.id.as_str()).collect();
-        let cand: Vec<&xray::Entry> = entries.iter().copied().filter(|e| ids.contains(&e.id.as_str())).take(30).collect();
+        let cand: Vec<&xray::Entry> = entries.iter().copied().filter(|e| ids.contains(&e.id.as_str()) && xray::unusable(e).is_none()).take(30).collect();
         let alive: Vec<bool> = std::thread::scope(|sc| {
             let hs: Vec<_> = cand.iter().map(|e| sc.spawn(|| tcp_alive(&e.server.address, e.server.port))).collect();
             hs.into_iter().map(|h| h.join().unwrap_or(false)).collect()

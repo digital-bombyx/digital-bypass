@@ -258,7 +258,8 @@ export type BridgeProgress = { stage: "download" | "tcp" | "check" | "zapret"; d
 export type XrayRouting = { ru_direct: boolean; ads_block: boolean; direct: string[]; proxy: string[]; block: string[] };
 export type XraySubInfo = { upload: number; download: number; total: number; expire: number; update_hours: number; title: string };
 export type XraySub = { id: string; name: string; url: string; info: XraySubInfo; updated: number; error: string | null };
-export type XrayServer = { id: string; sub: string | null; name: string; protocol: string; address: string; port: number; transport: string };
+/** unusable — почему Xray сервер не примет (VLESS без шифрования); такой пропускается. */
+export type XrayServer = { id: string; sub: string | null; name: string; protocol: string; address: string; port: number; transport: string; unusable?: string | null };
 /** zapret — стратегия, если проверка шла через zapret2; revived — сервер ожил только с ней;
  *  proxy — через прокси-обходчик; fragment — с нарезкой в xray. */
 export type XrayPing = { id: string; ms: number | null; error: string | null; zapret?: number | null; revived?: boolean; proxy?: boolean; fragment?: boolean };

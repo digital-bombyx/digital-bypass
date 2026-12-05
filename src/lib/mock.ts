@@ -44,6 +44,7 @@ const xr: any = {
     { id: "a1", sub: "s1", name: "🇱🇻 Латвия [vless+xhttp+tls]", protocol: "vless", address: "lat.example", port: 8443, transport: "xhttp+tls" },
     { id: "a2", sub: "s1", name: "🇱🇻 Латвия [vless+grpc+reality]", protocol: "vless", address: "lat.example", port: 2052, transport: "grpc+reality" },
     { id: "a3", sub: "s1", name: "🇱🇻 Латвия [vless+ws+tls]", protocol: "vless", address: "lat.example", port: 2086, transport: "ws+tls" },
+    { id: "a4", sub: "s1", name: "🇱🇻 Латвия [vless+ws]", protocol: "vless", address: "lat2.example", port: 80, transport: "ws", unusable: "VLESS без TLS и шифрования — Xray такие серверы запрещает, пропущен" },
   ],
   pings: {},
   speeds: {},

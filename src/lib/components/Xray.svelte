@@ -343,10 +343,11 @@
             {@const p = st.pings[s.id]}
             {@const sp = st.speeds[s.id]}
             <div class="srvrow">
-              <button class="srv mono" class:on={st.selected === s.id} disabled={app.busy} onclick={() => set({ selected: s.id })} title={p?.error ?? `${s.address}:${s.port}`}>
+              <button class="srv mono" class:on={st.selected === s.id} disabled={app.busy} onclick={() => set({ selected: s.id })} title={s.unusable ?? p?.error ?? `${s.address}:${s.port}`}>
                 <span class="dot"></span>
                 <span class="nm">{s.name}</span>
                 <span class="chip">{s.transport}</span>
+                {#if s.unusable}<span class="chip amber" title={s.unusable}>{t("пропущен", "skipped")}</span>{/if}
                 {#if sp}<span class="ms {speedClass(sp.mbps)}" title={sp.error ?? ""}>{sp.mbps != null ? `${sp.mbps} Mbps` : "—"}</span>
                 {:else if speedRun && p?.ms != null}<span class="ms faint">…</span>{/if}
                 {#if p?.revived}<span class="chip amber" title={t(`отвечает только через zapret2 (стратегия #${p.zapret}) — он включён для Xray`, `answers only through zapret2 (strategy #${p.zapret}) — it is on for Xray`)}>zapret2</span>{/if}
