@@ -1,4 +1,4 @@
-//! Обход zapret2 для серверов Xray и мостов Tor. Это отдельный winws2 со
+//! Обход zapret2 для серверов Xray, мостов Tor и своих Worker'ов Telegram. Это отдельный winws2 со
 //! стратегиями Golden из igareck/anti-dpi-for-russia (GPL-3.0, Igor Krauch),
 //! импорт: scripts/import-igareck-golden.py.
 //!
@@ -32,13 +32,16 @@ pub struct Config {
     pub xray: bool,
     /// Для мостов Tor (webtunnel и обычных: у obfs4 нет TLS, стратегиям не за что зацепиться).
     pub tor: bool,
+    /// Для своих Cloudflare Worker'ов Telegram-прокси: провайдер замораживает
+    /// WebSocket к workers.dev после первого обмена.
+    pub tg: bool,
     /// Номер стратегии из каталога.
     pub strategy: u32,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { xray: false, tor: false, strategy: 1 }
+        Config { xray: false, tor: false, tg: false, strategy: 1 }
     }
 }
 

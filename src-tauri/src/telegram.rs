@@ -90,8 +90,11 @@ pub struct Config {
     pub cf_proxy: bool,
     /// Свои CF-домены; пусто — встроенный список tg-ws-proxy.
     pub cf_domains: Vec<String>,
-    /// Свои Cloudflare Worker'ы (`имя.аккаунт.workers.dev`) — пробуются первыми.
+    /// Свои Cloudflare Worker'ы (`имя.аккаунт.workers.dev`).
     pub cf_workers: Vec<String>,
+    /// Свой Worker — раньше прямого WebSocket: не ждать, пока тот отвалится
+    /// по таймауту (5–20 с на каждое соединение к DC из маршрутов).
+    pub worker_first: bool,
     /// Подменное имя в TLS для прямого WebSocket (пусто — без подмены).
     /// Сначала пробуется с подменой, затем с настоящим именем.
     pub sni: String,
@@ -109,6 +112,7 @@ impl Default for Config {
             cf_proxy: true,
             cf_domains: Vec::new(),
             cf_workers: Vec::new(),
+            worker_first: false,
             sni: String::new(),
             enabled: false,
         }
@@ -305,6 +309,111 @@ pub fn relay_init(tag: [u8; 4], dc_idx: i16) -> ([u8; 64], AesCtr, AesCtr) {
     (init, enc, dec)
 }
 
+// ---------- свой Worker и zapret2 ----------
+
+/// Адреса своих Worker'ов, к которым подключается прокси (DoH, как в работе, и
+/// системный DNS): для фильтра zapret2.
+pub fn worker_targets(cfg: &Config) -> Vec<(String, u16)> {
+    use std::net::ToSocketAddrs;
+    let r = crate::doh::CachedResolver::public(false);
+    let mut v: Vec<(String, u16)> = Vec::new();
+    for h in cfg.cf_workers.iter().filter_map(|d| crate::proxy::normalize_domain(d)) {
+        let mut ips: Vec<IpAddr> = r.resolve(&h).unwrap_or_default();
+        ips.extend((h.as_str(), 443).to_socket_addrs().map(|i| i.map(|a| a.ip()).collect::<Vec<_>>()).unwrap_or_default());
+        for ip in ips.into_iter().filter(|i| i.is_ipv4()) {
+            let t = (ip.to_string(), 443);
+            if !v.contains(&t) {
+                v.push(t);
+            }
+        }
+    }
+    v
+}
+
+/// Три открытых req_pq подряд через Worker: задержки ответов. Провайдер может
+/// пропустить первый обмен и заморозить соединение — тогда ответ один.
+pub fn worker_answers(ip: IpAddr, host: &str) -> Option<Vec<u64>> {
+    let (ws, mut buf) = Ws::connect(SocketAddr::new(ip, 443), host, "/apiws?dst=149.154.167.51&dc=2", false).ok()?;
+    ws.tls.raw.set_read_timeout(Some(Duration::from_secs(4))).ok()?;
+    ws.send(&[0xef]).ok()?;
+    let mut out = Vec::new();
+    for k in 0..3u64 {
+        let mut body = vec![0u8; 8];
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        body.extend_from_slice(&((now << 32) | (4 + 4 * k)).to_le_bytes());
+        body.extend_from_slice(&20u32.to_le_bytes());
+        body.extend_from_slice(&0xbe7e8ef1u32.to_le_bytes());
+        body.extend_from_slice(&random_bytes::<16>());
+        let mut p = vec![(body.len() / 4) as u8];
+        p.extend_from_slice(&body);
+        let t = std::time::Instant::now();
+        if ws.send(&p).is_err() {
+            break;
+        }
+        let got = loop {
+            if let Some((_, op, _, used)) = ws_parse(&buf) {
+                buf.drain(..used);
+                if op == 2 {
+                    break true;
+                }
+                continue;
+            }
+            if !ws.tls.recv(&mut buf).is_ok_and(|n| n > 0) {
+                break false;
+            }
+        };
+        if !got {
+            break;
+        }
+        out.push(t.elapsed().as_millis() as u64);
+    }
+    ws.tls.shutdown();
+    Some(out)
+}
+
+/// Проверка для подбора стратегии: первый свой Worker, до двух его адресов
+/// (как у прокси), по три запроса. (задержки ответивших, всего запросов).
+pub fn worker_probe(cfg: &Config) -> (Vec<u64>, usize) {
+    let Some((host, ips)) = probe_ips(cfg) else { return (vec![], 0) };
+    let mut ms = Vec::new();
+    for ip in &ips {
+        ms.extend(worker_answers(*ip, &host).unwrap_or_default());
+    }
+    (ms, ips.len() * 3)
+}
+
+/// Сколько запросов в `worker_probe` (без самих запросов).
+pub fn worker_probe_total(cfg: &Config) -> usize {
+    probe_ips(cfg).map_or(0, |(_, ips)| ips.len() * 3)
+}
+
+fn probe_ips(cfg: &Config) -> Option<(String, Vec<IpAddr>)> {
+    let host = cfg.cf_workers.iter().find_map(|d| crate::proxy::normalize_domain(d))?;
+    let ips: Vec<IpAddr> = crate::doh::CachedResolver::public(false).resolve(&host).unwrap_or_default().into_iter().filter(|i| i.is_ipv4()).take(2).collect();
+    Some((host, ips))
+}
+
+// ---------- журнал соединений ----------
+
+static JOURNAL: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// Куда писать журнал соединений (одна строка на соединение). Файл больше 1 МБ
+/// начинается заново.
+pub fn set_journal(path: std::path::PathBuf) {
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20) {
+        let _ = std::fs::remove_file(&path);
+    }
+    *JOURNAL.lock().unwrap() = Some(path);
+}
+
+fn journal(line: &str) {
+    let Some(path) = JOURNAL.lock().unwrap().clone() else { return };
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{ts} {line}");
+    }
+}
+
 // ---------- разбиение на пакеты MTProto ----------
 
 /// Режет поток на транспортные пакеты MTProto (abridged / intermediate),
@@ -407,11 +516,15 @@ impl TlsDuplex {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
         let config = if sni_override.is_some() { crate::doh::tls_config_any_name() } else { crate::doh::tls_config() };
         let mut conn = rustls::ClientConnection::new(config, name).map_err(std::io::Error::other)?;
-        let mut io = crate::diag::Fragmenting { inner: tcp.try_clone()?, first: fragment, got: 0 };
+        let mut io = crate::diag::Fragmenting { inner: tcp.try_clone()?, first: fragment, disorder: false, got: 0 };
         while conn.is_handshaking() {
             conn.complete_io(&mut io)?;
         }
         tcp.set_read_timeout(None)?;
+        // Таймаут нужен только на рукопожатие. На медленном канале запись
+        // крупного пакета может стоять дольше 10 с, а после таймаута сокет
+        // Windows считается неисправным — загрузка медиа обрывалась (issue #4).
+        tcp.set_write_timeout(None)?;
         Ok(TlsDuplex { conn: Mutex::new((conn, tcp.try_clone()?)), rd: Mutex::new(tcp.try_clone()?), raw: tcp })
     }
 
@@ -479,7 +592,16 @@ impl TlsDuplex {
 // ---------- WebSocket (клиент) ----------
 
 pub fn ws_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
-    let mut f = vec![0x80 | opcode];
+    ws_frame_part(true, opcode, payload)
+}
+
+/// Наибольший кадр WebSocket, который уходит одним куском (issue #4).
+const WS_CHUNK: usize = 16 * 1024;
+
+/// Кадр с явным FIN: сообщение из нескольких кадров — первый с `opcode`,
+/// остальные продолжения (0x0), FIN только у последнего.
+fn ws_frame_part(fin: bool, opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut f = vec![if fin { 0x80 } else { 0 } | opcode];
     let n = payload.len();
     if n < 126 {
         f.push(0x80 | n as u8);
@@ -494,6 +616,17 @@ pub fn ws_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     f.extend_from_slice(&mask);
     f.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
     f
+}
+
+/// Двоичное сообщение кадрами не больше `WS_CHUNK`. Границы сообщения (для
+/// Telegram — пакета MTProto) сохраняются, но запись не держит TLS и сокет
+/// на сотни килобайт: между кадрами встречный поток успевает читать ответы.
+pub fn ws_message_frames(payload: &[u8]) -> Vec<Vec<u8>> {
+    if payload.len() <= WS_CHUNK {
+        return vec![ws_frame(0x2, payload)];
+    }
+    let n = payload.len().div_ceil(WS_CHUNK);
+    payload.chunks(WS_CHUNK).enumerate().map(|(i, c)| ws_frame_part(i + 1 == n, if i == 0 { 0x2 } else { 0x0 }, c)).collect()
 }
 
 /// Кадр из буфера: (fin, opcode, payload, длина кадра) или None, если мало данных.
@@ -530,6 +663,11 @@ pub fn ws_parse(buf: &[u8]) -> Option<(bool, u8, Vec<u8>, usize)> {
 
 pub struct Ws {
     tls: Arc<TlsDuplex>,
+    /// Поток байт (свой Worker пишет в TCP): крупный пакет — отдельными
+    /// сообщениями до 16 КБ. Cloudflare собирает кадры-продолжения в одно
+    /// сообщение, и запись в TCP-сокет Worker'а 64 КБ и больше рвёт
+    /// соединение — медиа не уходили.
+    stream: bool,
 }
 
 impl Ws {
@@ -562,11 +700,27 @@ impl Ws {
             return Err(std::io::Error::other(format!("websocket: HTTP {status}")));
         }
         // Байты после заголовков — уже кадры.
-        Ok((Ws { tls: Arc::new(tls) }, buf[end..].to_vec()))
+        Ok((Ws { tls: Arc::new(tls), stream: false }, buf[end..].to_vec()))
+    }
+
+    /// Режим потока байт — для своего Worker'а (см. `stream`).
+    pub fn into_stream(mut self) -> Self {
+        self.stream = true;
+        self
     }
 
     pub fn send(&self, payload: &[u8]) -> std::io::Result<()> {
-        self.tls.send(&ws_frame(0x2, payload))
+        if self.stream {
+            for c in payload.chunks(WS_CHUNK) {
+                self.tls.send(&ws_frame(0x2, c))?;
+            }
+            return Ok(());
+        }
+        // Крупный пакет (загрузка файла — до 512 КБ) — частями, issue #4.
+        for f in ws_message_frames(payload) {
+            self.tls.send(&f)?;
+        }
+        Ok(())
     }
 }
 
@@ -670,6 +824,7 @@ struct Shared {
     fragment: bool,
     cf_domains: Vec<String>,
     cf_workers: Vec<String>,
+    worker_first: bool,
     worker: AtomicU64,
     sni: Option<String>,
     fronted: AtomicU64,
@@ -705,7 +860,18 @@ impl Shared {
         let clt_enc = client_encryptor(&init, &self.secret);
         let dc_idx = (if hello.test { hello.dc + 10000 } else { hello.dc }) as i16 * if hello.media { -1 } else { 1 };
         let (rinit, tg_enc, tg_dec) = relay_init(hello.tag, dc_idx);
+        let t0 = std::time::Instant::now();
+        let label = |path: &str| format!("dc {dc_idx} tag {:02x} {path} connect {} ms", hello.tag[0], t0.elapsed().as_millis());
 
+        let use_worker = !self.cf_workers.is_empty() && !hello.test;
+        // 0. Свой Worker первым, если так настроено.
+        if use_worker && self.worker_first {
+            if let Some((ws, early)) = self.worker_connect(hello.dc) {
+                ws.send(&rinit)?;
+                self.worker.fetch_add(1, Ordering::Relaxed);
+                return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label("worker"));
+            }
+        }
         // 1. WebSocket к веб-фронту Telegram, если для этого DC есть маршрут
         //    и он недавно не отказывал.
         let ws_ok = self.ws_down.lock().unwrap().get(&hello.dc).is_none_or(|t| *t < std::time::Instant::now());
@@ -725,7 +891,7 @@ impl Shared {
                             if sni.is_some() {
                                 self.fronted.fetch_add(1, Ordering::Relaxed);
                             }
-                            return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec);
+                            return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label(&format!("ws {domain}")));
                         }
                         Err(e) => {
                             let via = sni.map(|s| format!(" (SNI {s})")).unwrap_or_default();
@@ -738,11 +904,11 @@ impl Shared {
             self.ws_down.lock().unwrap().insert(hello.dc, std::time::Instant::now() + Duration::from_secs(60));
         }
         // 2. Свой Cloudflare Worker: он сам открывает TCP к дата-центру.
-        if !self.cf_workers.is_empty() && !hello.test {
+        if use_worker && !self.worker_first {
             if let Some((ws, early)) = self.worker_connect(hello.dc) {
                 ws.send(&rinit)?;
                 self.worker.fetch_add(1, Ordering::Relaxed);
-                return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec);
+                return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label("worker"));
             }
         }
         // 3. CF-прокси: домены за Cloudflare пересылают WebSocket к дата-центру.
@@ -750,7 +916,7 @@ impl Shared {
             if let Some((ws, early)) = self.cf_connect(hello.dc) {
                 ws.send(&rinit)?;
                 self.cf.fetch_add(1, Ordering::Relaxed);
-                return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec);
+                return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label("cf"));
             }
         }
         // Запасной путь — TCP к дата-центру.
@@ -780,7 +946,7 @@ impl Shared {
         for host in self.cf_workers.iter().take(3) {
             for ip in self.resolve_v4(host) {
                 match Ws::connect(SocketAddr::new(ip, 443), host, &path, self.fragment) {
-                    Ok(w) => return Some(w),
+                    Ok((w, early)) => return Some((w.into_stream(), early)),
                     Err(e) => *self.last_error.lock().unwrap() = Some(format!("Worker {host}: {e}")),
                 }
             }
@@ -825,13 +991,20 @@ impl Shared {
         mut clt_enc: AesCtr,
         mut tg_enc: AesCtr,
         mut tg_dec: AesCtr,
+        label: String,
     ) -> std::io::Result<()> {
         let tls = ws.tls.clone();
+        let t0 = std::time::Instant::now();
+        let down_n = AtomicU64::new(0);
+        let first_down = AtomicU64::new(0);
+        let mut up_n = 0u64;
+        let mut up_packets = 0u64;
+        let mut max_packet = 0usize;
         let mut c_w = client.try_clone()?;
         let c_close = client.try_clone()?;
         std::thread::scope(|s| {
             // Telegram → клиент.
-            let down = s.spawn(|| {
+            let down = s.spawn(|| -> String {
                 let mut buf = early;
                 let mut msg: Vec<u8> = Vec::new();
                 loop {
@@ -845,20 +1018,25 @@ impl Shared {
                                     tg_dec.apply(&mut data);
                                     clt_enc.apply(&mut data);
                                     self.down.fetch_add(data.len() as u64, Ordering::Relaxed);
-                                    if c_w.write_all(&data).is_err() {
-                                        return;
+                                    if down_n.fetch_add(data.len() as u64, Ordering::Relaxed) == 0 {
+                                        first_down.store(t0.elapsed().as_millis() as u64, Ordering::Relaxed);
+                                    }
+                                    if let Err(e) = c_w.write_all(&data) {
+                                        return format!("client write: {e}");
                                     }
                                 }
                             }
                             0x9 => {
                                 let _ = tls.send(&ws_frame(0xA, &payload));
                             }
-                            0x8 => return,
-                            _ => {}
+                            0x8 => return format!("ws close {:02x?}", &payload[..payload.len().min(2)]),
+                            0xA => {}
+                            op => return format!("ws opcode {op}"),
                         }
                     }
                     match tls.recv(&mut buf) {
-                        Ok(0) | Err(_) => return,
+                        Ok(0) => return "ws eof".into(),
+                        Err(e) => return format!("ws recv: {e}"),
                         Ok(_) => {}
                     }
                 }
@@ -867,27 +1045,44 @@ impl Shared {
             let mut client = client;
             let mut splitter = Splitter::new(tag);
             let mut buf = vec![0u8; 64 * 1024];
-            loop {
+            let up_end = loop {
                 let n = match client.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
+                    Ok(0) => break "client eof".to_string(),
+                    Err(e) => break format!("client read: {e}"),
                     Ok(n) => n,
                 };
                 self.up.fetch_add(n as u64, Ordering::Relaxed);
+                up_n += n as u64;
                 let mut plain = buf[..n].to_vec();
                 clt_dec.apply(&mut plain);
                 let mut enc = plain.clone();
                 tg_enc.apply(&mut enc);
-                if splitter.split(&enc, &plain).iter().any(|p| ws.send(p).is_err()) {
-                    break;
+                let mut failed = None;
+                for p in splitter.split(&enc, &plain) {
+                    up_packets += 1;
+                    max_packet = max_packet.max(p.len());
+                    if let Err(e) = ws.send(&p) {
+                        failed = Some(format!("ws send: {e}"));
+                        break;
+                    }
                 }
-            }
+                if let Some(e) = failed {
+                    break e;
+                }
+            };
             if let Some(tail) = splitter.flush() {
                 let _ = ws.send(&tail);
             }
             let _ = ws.tls.send(&ws_frame(0x8, &[]));
             ws.tls.shutdown();
             let _ = c_close.shutdown(Shutdown::Both);
-            let _ = down.join();
+            let down_end = down.join().unwrap_or_else(|_| "panic".into());
+            journal(&format!(
+                "{label}: {} ms, up {up_n} B in {up_packets} packets (max {max_packet}), down {} B (first after {} ms), up end: {up_end}, down end: {down_end}",
+                t0.elapsed().as_millis(),
+                down_n.load(Ordering::Relaxed),
+                first_down.load(Ordering::Relaxed),
+            ));
         });
         Ok(())
     }
@@ -956,6 +1151,7 @@ impl TgProxy {
             fragment: cfg.fragment,
             cf_domains,
             cf_workers: cfg.cf_workers.iter().filter_map(|d| crate::proxy::normalize_domain(d)).collect(),
+            worker_first: cfg.worker_first,
             worker: AtomicU64::new(0),
             sni: crate::proxy::normalize_domain(&cfg.sni),
             fronted: AtomicU64::new(0),
@@ -985,6 +1181,7 @@ impl TgProxy {
                             sh.total.fetch_add(1, Ordering::Relaxed);
                             sh.active.fetch_add(1, Ordering::Relaxed);
                             if let Err(e) = sh.handle(s) {
+                                journal(&format!("error: {e}"));
                                 if e.kind() != std::io::ErrorKind::UnexpectedEof {
                                     sh.failed.fetch_add(1, Ordering::Relaxed);
                                     *sh.last_error.lock().unwrap() = Some(e.to_string());
@@ -1152,6 +1349,15 @@ mod tests {
         // Кадр сервера — без маски.
         let srv = [0x82u8, 0x02, 9, 8];
         assert_eq!(ws_parse(&srv).unwrap().2, vec![9, 8]);
+        // Крупное сообщение — кадрами по 16 КБ: первый двоичный, дальше продолжения, FIN у последнего.
+        let msg: Vec<u8> = (0..40_000u32).map(|i| i as u8).collect();
+        let frames = ws_message_frames(&msg);
+        assert_eq!(frames.len(), 3);
+        let parsed: Vec<_> = frames.iter().map(|f| ws_parse(f).unwrap()).collect();
+        assert_eq!(parsed.iter().map(|p| (p.0, p.1)).collect::<Vec<_>>(), vec![(false, 2), (false, 0), (true, 0)]);
+        assert!(parsed.iter().all(|p| p.2.len() <= WS_CHUNK));
+        assert_eq!(parsed.iter().flat_map(|p| p.2.clone()).collect::<Vec<_>>(), msg);
+        assert_eq!(ws_message_frames(&[1, 2]).len(), 1);
         assert_eq!(b64(b"hello"), "aGVsbG8=");
         assert_eq!(b64(&[0u8; 16]), "AAAAAAAAAAAAAAAAAAAAAA==");
     }
@@ -1190,6 +1396,445 @@ mod tests {
     /// Сеть: настоящий запрос к Telegram через прокси, как от Telegram Desktop.
     /// Отправляем req_pq_multi (без авторизации) в DC2, ждём resPQ.
     /// Только запрос, ничего не меняет. `TG_FRAGMENT=0` — без нарезки.
+    /// Свой Worker: `TG_WORKER=имя.workers.dev cargo test live_worker -- --ignored --nocapture`
+    /// (`TG_IP` — конкретный адрес). Подключение WebSocket к каждому адресу без нарезки и с ней.
+    #[test]
+    #[ignore]
+    fn live_worker() {
+        let Ok(host) = std::env::var("TG_WORKER") else { return };
+        let ips: Vec<IpAddr> = if let Ok(ip) = std::env::var("TG_IP") { vec![ip.parse().unwrap()] } else {
+            use std::net::ToSocketAddrs;
+            (host.as_str(), 443).to_socket_addrs().unwrap().map(|a| a.ip()).filter(|i| i.is_ipv4()).collect()
+        };
+        let rounds: usize = std::env::var("TG_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        for ip in ips.iter().cycle().take(ips.len() * rounds).copied() {
+            for fragment in [false, true] {
+                let t = std::time::Instant::now();
+                let r = Ws::connect(SocketAddr::new(ip, 443), &host, "/apiws?dst=149.154.167.51&dc=2", fragment);
+                println!("{ip} fragment={fragment}: {:?} {} ms", r.as_ref().map(|_| "ok").map_err(|e| e.to_string()), t.elapsed().as_millis());
+            }
+        }
+    }
+
+    /// Куда достаёт Worker: `TG_WORKER=… TG_DST=<IP> cargo test live_worker_dst -- --ignored --nocapture`.
+    /// Шлёт открытый req_pq: ответ resPQ (constructor 0x05162463 в байтах 21..25) — дата-центр доступен.
+    #[test]
+    #[ignore]
+    fn live_worker_dst() {
+        let (Ok(host), Ok(dsts)) = (std::env::var("TG_WORKER"), std::env::var("TG_DST")) else { return };
+        use std::net::ToSocketAddrs;
+        let ip = (host.as_str(), 443).to_socket_addrs().unwrap().find(|a| a.is_ipv4()).unwrap().ip();
+        for dst in dsts.split(',') {
+            let t = std::time::Instant::now();
+            let (ws, mut buf) = Ws::connect(SocketAddr::new(ip, 443), &host, &format!("/apiws?dst={dst}&dc=2"), false).unwrap();
+            ws.tls.raw.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+            // Открытый abridged (0xef) и req_pq_multi: дата-центр сразу отвечает resPQ.
+            let mut body = vec![0u8; 8];
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+            body.extend_from_slice(&((now << 32) | 4).to_le_bytes());
+            body.extend_from_slice(&20u32.to_le_bytes());
+            body.extend_from_slice(&0xbe7e8ef1u32.to_le_bytes());
+            body.extend_from_slice(&random_bytes::<16>());
+            let mut pkt = vec![0xef, (body.len() / 4) as u8];
+            pkt.extend_from_slice(&body);
+            ws.send(&pkt).unwrap();
+            let r = ws.tls.recv(&mut buf);
+            let what = ws_parse(&buf).map(|(_, op, p, _)| format!("op {op}, {} bytes {:?}", p.len(), String::from_utf8_lossy(&p[..p.len().min(40)])));
+            println!("{dst}: {r:?} {what:?} {} ms", t.elapsed().as_millis());
+        }
+    }
+
+    /// obfuscated2 через Worker с разными тегами: `TG_WORKER=… cargo test live_worker_obf -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_worker_obf() {
+        let Ok(host) = std::env::var("TG_WORKER") else { return };
+        use std::net::ToSocketAddrs;
+        let ip = (host.as_str(), 443).to_socket_addrs().unwrap().find(|a| a.is_ipv4()).unwrap().ip();
+        let fragment = std::env::var("TG_FRAGMENT").is_ok_and(|v| v != "0");
+        for (name, tag) in [("intermediate", TAG_INTERMEDIATE), ("secure", TAG_SECURE)] {
+            // TG_EXTRA — добавка к пути (например &mode=ws&dbg=1).
+            let path = format!("/apiws?dst=149.154.167.51&dc=2{}", std::env::var("TG_EXTRA").unwrap_or_default());
+            // TG_SNI — подменное имя в TLS (Host остаётся именем Worker'а).
+            let sni = std::env::var("TG_SNI").ok();
+            let (ws, mut buf) = match Ws::connect_as(SocketAddr::new(ip, 443), &host, sni.as_deref(), &path, fragment) {
+                Ok(w) => w,
+                Err(e) => {
+                    println!("{name}: connect failed: {e}");
+                    continue;
+                }
+            };
+            ws.tls.raw.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+            let (rinit, mut enc, mut dec) = relay_init(tag, 2);
+            ws.send(&rinit).unwrap();
+            let together = std::env::var("TG_TOGETHER").is_ok();
+            let mut held = Vec::new();
+            for k in 0..3u64 {
+                let mut body = vec![0u8; 8];
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+                body.extend_from_slice(&((now << 32) | (4 + 4 * k)).to_le_bytes());
+                body.extend_from_slice(&20u32.to_le_bytes());
+                body.extend_from_slice(&0xbe7e8ef1u32.to_le_bytes());
+                body.extend_from_slice(&random_bytes::<16>());
+                let mut pkt = (body.len() as u32).to_le_bytes().to_vec();
+                pkt.extend_from_slice(&body);
+                enc.apply(&mut pkt);
+                if together && k == 0 {
+                    // Два первых пакета — одним сообщением WebSocket.
+                    held = pkt;
+                    continue;
+                }
+                if together && k == 1 {
+                    held.extend_from_slice(&pkt);
+                    pkt = std::mem::take(&mut held);
+                }
+                ws.send(&pkt).unwrap();
+                let t = std::time::Instant::now();
+                let r = ws.tls.recv(&mut buf);
+                // Текстовые кадры (dbg=1) — пропустить, напечатав.
+                while let Some((_, 1, p, used)) = ws_parse(&buf) {
+                    println!("  dbg: {}", String::from_utf8_lossy(&p));
+                    buf.drain(..used);
+                    if ws_parse(&buf).is_none() {
+                        let _ = ws.tls.recv(&mut buf);
+                    }
+                }
+                let ans = ws_parse(&buf).map(|(_, op, mut p, used)| {
+                    if op == 2 {
+                        dec.apply(&mut p);
+                    }
+                    (format!("op {op}, {} bytes, ctor {:02x?}", p.len(), p.get(24..28)), used)
+                });
+                if let Some((_, used)) = &ans {
+                    buf.drain(..*used);
+                }
+                println!("{name} #{k}: {r:?} {:?} {} ms", ans.map(|a| a.0), t.elapsed().as_millis());
+            }
+        }
+    }
+
+    /// Три req_pq подряд в одном соединении (открытый abridged): напрямую через
+    /// SOCKS5 `TG_HTTP_PROXY` или через Worker `TG_WORKER`.
+    #[test]
+    #[ignore]
+    fn live_three_req_pq() {
+        let pkt = |k: u64| {
+            let mut body = vec![0u8; 8];
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+            body.extend_from_slice(&((now << 32) | (4 + 4 * k)).to_le_bytes());
+            body.extend_from_slice(&20u32.to_le_bytes());
+            body.extend_from_slice(&0xbe7e8ef1u32.to_le_bytes());
+            body.extend_from_slice(&random_bytes::<16>());
+            let mut p = vec![(body.len() / 4) as u8];
+            p.extend_from_slice(&body);
+            p
+        };
+        if let Ok(px) = std::env::var("TG_HTTP_PROXY") {
+            let mut c = TcpStream::connect(px).unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            // SOCKS5 без пароля, CONNECT по IPv4.
+            c.write_all(&[5, 1, 0]).unwrap();
+            let mut r2 = [0u8; 2];
+            c.read_exact(&mut r2).unwrap();
+            c.write_all(&[5, 1, 0, 1, 149, 154, 167, 51, 1, 187]).unwrap();
+            let mut r10 = [0u8; 10];
+            c.read_exact(&mut r10).unwrap();
+            println!("proxy: socks reply {}", r10[1]);
+            c.write_all(&[0xef]).unwrap();
+            for k in 0..3 {
+                c.write_all(&pkt(k)).unwrap();
+                let mut a = [0u8; 1];
+                let r = c.read_exact(&mut a).map(|_| {
+                    let mut ans = vec![0u8; a[0] as usize * 4];
+                    c.read_exact(&mut ans).map(|_| format!("{} bytes ctor {:02x?}", ans.len(), &ans[20..24]))
+                });
+                println!("direct #{k}: {r:?}");
+            }
+        }
+        if let Ok(host) = std::env::var("TG_WORKER") {
+            use std::net::ToSocketAddrs;
+            let ip = (host.as_str(), 443).to_socket_addrs().unwrap().find(|a| a.is_ipv4()).unwrap().ip();
+            // TG_DBG — Worker (новой версии) шлёт текстовые кадры о каждой записи в TCP.
+            let path = if std::env::var("TG_DBG").is_ok() { "/apiws?dst=149.154.167.51&dc=2&dbg=1" } else { "/apiws?dst=149.154.167.51&dc=2" };
+            let (ws, mut buf) = Ws::connect(SocketAddr::new(ip, 443), &host, path, false).unwrap();
+            ws.tls.raw.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            ws.send(&[0xef]).unwrap();
+            if std::env::var("TG_BURST").is_ok() {
+                // Все три сразу, потом читать всё, что придёт за 5 с.
+                let gap: u64 = std::env::var("TG_GAP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+                for k in 0..3 {
+                    std::thread::sleep(Duration::from_millis(gap));
+                    ws.send(&pkt(k)).unwrap();
+                }
+                ws.tls.raw.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut got = Vec::new();
+                while ws.tls.recv(&mut buf).is_ok_and(|n| n > 0) {}
+                while let Some((_, op, p, used)) = ws_parse(&buf) {
+                    buf.drain(..used);
+                    got.push(if op == 1 { String::from_utf8_lossy(&p).to_string() } else { format!("op {op} {} B", p.len()) });
+                }
+                println!("worker burst: frames {got:?}");
+                return;
+            }
+            for k in 0..3 {
+                ws.send(&pkt(k)).unwrap();
+                let r = ws.tls.recv(&mut buf);
+                let ans = ws_parse(&buf).map(|(_, op, p, used)| (format!("op {op} {} bytes", p.len()), used));
+                if let Some((_, used)) = &ans {
+                    buf.drain(..*used);
+                }
+                println!("worker #{k}: {r:?} {:?}", ans.map(|a| a.0));
+            }
+        }
+    }
+
+    /// Наш клиент WebSocket на эхо-сервере `TG_ECHO` (например echo.websocket.org):
+    /// три сообщения с паузой — должны вернуться все три.
+    #[test]
+    #[ignore]
+    fn live_ws_echo() {
+        let Ok(host) = std::env::var("TG_ECHO") else { return };
+        use std::net::ToSocketAddrs;
+        let ip = (host.as_str(), 443).to_socket_addrs().unwrap().find(|a| a.is_ipv4()).unwrap().ip();
+        let (ws, mut buf) = Ws::connect(SocketAddr::new(ip, 443), &host, "/", false).unwrap();
+        ws.tls.raw.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        for k in 0..3u8 {
+            ws.send(&[k; 40]).unwrap();
+            let mut got = Vec::new();
+            let t = std::time::Instant::now();
+            while t.elapsed() < Duration::from_secs(3) && !got.iter().any(|(_, p): &(u8, Vec<u8>)| p.first() == Some(&k)) {
+                while let Some((_, op, p, used)) = ws_parse(&buf) {
+                    buf.drain(..used);
+                    got.push((op, p));
+                }
+                if got.iter().any(|(_, p)| p.first() == Some(&k)) || ws.tls.recv(&mut buf).is_err() {
+                    break;
+                }
+            }
+            println!("echo #{k}: {:?}", got.iter().map(|(op, p)| (*op, p.len(), p.first().copied())).collect::<Vec<_>>());
+        }
+    }
+
+    /// Перебор стратегий zapret2 на адресах Worker'а (нужны права администратора):
+    /// `TG_WORKER=… digital_bypass_lib-….exe live_tg_zapret_pick --ignored --nocapture`.
+    /// Пишет «n: ответов/3»; без обхода провайдер обычно пропускает только 1.
+    #[test]
+    #[ignore]
+    fn live_tg_zapret_pick() {
+        let Ok(host) = std::env::var("TG_WORKER") else { return };
+        let dir = std::env::var("TG_ZAPRET").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("zapret"));
+        let work = std::env::temp_dir().join("db-tg-pick");
+        use std::net::ToSocketAddrs;
+        let mut ips: Vec<IpAddr> = (host.as_str(), 443).to_socket_addrs().unwrap().map(|a| a.ip()).filter(|i| i.is_ipv4()).collect();
+        // И адреса из DoH — их берёт прокси.
+        if let Some(v) = crate::doh::CachedResolver::public(false).resolve(&host) {
+            ips.extend(v.into_iter().filter(|i| i.is_ipv4()));
+        }
+        ips.sort();
+        ips.dedup();
+        let targets: Vec<SocketAddr> = ips.iter().map(|i| SocketAddr::new(*i, 443)).collect();
+        println!("targets {targets:?}");
+        let ip = ips[0];
+        println!("none: {:?}/3", worker_answers(ip, &host).map(|v| v.len()));
+        let only: Option<Vec<u32>> = std::env::var("TG_ONLY").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect());
+        for st in crate::srvdpi::catalog() {
+            if only.as_ref().is_some_and(|o| !o.contains(&st.n)) {
+                continue;
+            }
+            let shield = match crate::srvdpi::Shield::start(&dir, &work, st, &targets) {
+                Ok(s) => s,
+                Err(e) => {
+                    println!("#{}: winws2: {e}", st.n);
+                    continue;
+                }
+            };
+            std::thread::sleep(Duration::from_millis(500));
+            let r = worker_answers(ip, &host).map(|v| v.len());
+            println!("#{} {} {}: {:?}/3", st.n, st.chain, st.kind, r);
+            drop(shield);
+        }
+    }
+
+    /// Много соединений сразу через прокси и Worker, как при запуске Telegram:
+    /// `TG_WORKER=… TG_CONNS=20 cargo test live_worker_soak -- --ignored --nocapture`.
+    /// Каждое шлёт req_pq (дата-центр отвечает на него один раз за соединение).
+    #[test]
+    #[ignore]
+    fn live_worker_soak() {
+        let Ok(host) = std::env::var("TG_WORKER") else { return };
+        let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let (conns, reqs) = (env("TG_CONNS", 1), env("TG_REQS", 1));
+        let fragment = std::env::var("TG_FRAGMENT").map(|v| v != "0").unwrap_or(true);
+        let secret_hex = new_secret();
+        let secret = parse_secret(&secret_hex).unwrap();
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let cfg = Config { port, secret: secret_hex.clone(), fragment, cf_workers: vec![host], worker_first: std::env::var("TG_WORKER_FIRST").is_ok(), ..Default::default() };
+        if let Ok(j) = std::env::var("TG_JOURNAL") {
+            set_journal(j.into());
+        }
+        let p = TgProxy::start(&cfg).unwrap();
+        let t0 = std::time::Instant::now();
+        let results: Vec<String> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..conns)
+                .map(|i| {
+                    let secret = &secret;
+                    s.spawn(move || {
+                        let dc = [2i16, 4, 1, -2, 5][i % 5];
+                        let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                        let (wire, mut enc, mut dec) = client_init(secret, TAG_SECURE, dc);
+                        c.write_all(&wire).unwrap();
+                        for k in 0..reqs {
+                            let mut body = vec![0u8; 8];
+                            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+                            body.extend_from_slice(&((now << 32) | (4 + 4 * k as u64)).to_le_bytes());
+                            body.extend_from_slice(&20u32.to_le_bytes());
+                            body.extend_from_slice(&0xbe7e8ef1u32.to_le_bytes());
+                            body.extend_from_slice(&random_bytes::<16>());
+                            let mut pkt = (body.len() as u32).to_le_bytes().to_vec();
+                            pkt.extend_from_slice(&body);
+                            enc.apply(&mut pkt);
+                            if let Err(e) = c.write_all(&pkt) {
+                                return format!("conn {i} dc {dc}: write failed at {k}: {e}");
+                            }
+                            let mut len = [0u8; 4];
+                            if let Err(e) = c.read_exact(&mut len) {
+                                return format!("conn {i} dc {dc}: no answer at {k} after {} ms: {e}", t0.elapsed().as_millis());
+                            }
+                            dec.apply(&mut len);
+                            let mut ans = vec![0u8; (u32::from_le_bytes(len) & 0x7fff_ffff) as usize];
+                            c.read_exact(&mut ans).unwrap();
+                            dec.apply(&mut ans);
+                            std::thread::sleep(Duration::from_millis(200));
+                        }
+                        format!("conn {i} dc {dc}: all {reqs} ok")
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for r in &results {
+            println!("{r}");
+        }
+        println!("{} ms, stats {:?}", t0.elapsed().as_millis(), p.stats());
+    }
+
+    /// Объём, как при загрузке медиа: поток req_pq пачками по `TG_BATCH_KB` (16)
+    /// до `TG_UP_KB` (1024), считаем ответы по времени. Где ответы обрываются —
+    /// там замораживает. `TG_HTTP_PROXY` — тот же поток напрямую к DC через SOCKS5
+    /// (эталон: отвечает ли дата-центр на такой поток вообще). `TG_WORKER` —
+    /// через Worker; `TG_STRATEGY=n` — под стратегией zapret2 n (нужен админ).
+    #[test]
+    #[ignore]
+    fn live_tg_volume() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let (up_kb, batch_kb, gap) = (env("TG_UP_KB", 1024), env("TG_BATCH_KB", 16), env("TG_GAP_MS", 100) as u64);
+        let pkt = |k: u64| {
+            let mut body = vec![0u8; 8];
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+            body.extend_from_slice(&((now << 32) | (4 + 4 * k)).to_le_bytes());
+            body.extend_from_slice(&20u32.to_le_bytes());
+            body.extend_from_slice(&0xbe7e8ef1u32.to_le_bytes());
+            body.extend_from_slice(&random_bytes::<16>());
+            let mut p = vec![(body.len() / 4) as u8];
+            p.extend_from_slice(&body);
+            p
+        };
+        // Гонит поток через send, down считает читатель; печатает кривую.
+        let run = |label: &str, send: &dyn Fn(&[u8]) -> std::io::Result<()>, down: &AtomicUsize| {
+            let t0 = std::time::Instant::now();
+            let (mut up, mut k) = (0usize, 0u64);
+            let mut last = 0;
+            while up < up_kb * 1024 {
+                let mut b = Vec::new();
+                while b.len() < batch_kb * 1024 {
+                    b.extend_from_slice(&pkt(k));
+                    k += 1;
+                }
+                if let Err(e) = send(&b) {
+                    println!("{label}: send failed at up {} KB: {e}", up / 1024);
+                    break;
+                }
+                up += b.len();
+                std::thread::sleep(Duration::from_millis(gap));
+                let d = down.load(Ordering::Relaxed);
+                println!("{label}: {:>6} ms up {:>5} KB down {:>6} KB (+{})", t0.elapsed().as_millis(), up / 1024, d / 1024, d - last);
+                last = d;
+            }
+            std::thread::sleep(Duration::from_secs(5));
+            println!("{label}: final up {} KB, down {} B, answers ~{}", up / 1024, down.load(Ordering::Relaxed), down.load(Ordering::Relaxed) / 85);
+        };
+        if let Ok(px) = std::env::var("TG_HTTP_PROXY") {
+            let mut c = TcpStream::connect(px).unwrap();
+            c.write_all(&[5, 1, 0]).unwrap();
+            let mut r2 = [0u8; 2];
+            c.read_exact(&mut r2).unwrap();
+            c.write_all(&[5, 1, 0, 1, 149, 154, 167, 51, 1, 187]).unwrap();
+            let mut r10 = [0u8; 10];
+            c.read_exact(&mut r10).unwrap();
+            c.write_all(&[0xef]).unwrap();
+            let down = Arc::new(AtomicUsize::new(0));
+            let (mut rd, d2) = (c.try_clone().unwrap(), down.clone());
+            std::thread::spawn(move || {
+                let mut b = [0u8; 65536];
+                while let Ok(n) = rd.read(&mut b) {
+                    if n == 0 {
+                        break;
+                    }
+                    d2.fetch_add(n, Ordering::Relaxed);
+                }
+            });
+            let w = Mutex::new(c);
+            run("direct", &|b| w.lock().unwrap().write_all(b), &down);
+        }
+        if let Ok(host) = std::env::var("TG_WORKER") {
+            use std::net::ToSocketAddrs;
+            let ip = (host.as_str(), 443).to_socket_addrs().unwrap().find(|a| a.is_ipv4()).unwrap().ip();
+            let _shield = std::env::var("TG_STRATEGY").ok().and_then(|v| v.parse::<u32>().ok()).map(|n| {
+                let dir = std::env::var("TG_ZAPRET").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("zapret"));
+                let st = crate::srvdpi::catalog().iter().find(|s| s.n == n).expect("strategy");
+                let mut ips: Vec<IpAddr> = (host.as_str(), 443).to_socket_addrs().unwrap().map(|a| a.ip()).filter(|i| i.is_ipv4()).collect();
+                if let Some(v) = crate::doh::CachedResolver::public(false).resolve(&host) {
+                    ips.extend(v.into_iter().filter(|i| i.is_ipv4()));
+                }
+                ips.sort();
+                ips.dedup();
+                let targets: Vec<SocketAddr> = ips.iter().map(|i| SocketAddr::new(*i, 443)).collect();
+                println!("strategy #{} {} {} on {targets:?}", st.n, st.chain, st.kind);
+                let s = crate::srvdpi::Shield::start(&dir, &std::env::temp_dir().join("db-tg-vol"), st, &targets).unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+                s
+            });
+            let (ws, buf) = Ws::connect(SocketAddr::new(ip, 443), &host, "/apiws?dst=149.154.167.51&dc=2", false).unwrap();
+            // TG_STREAM — как в работе: отдельные сообщения до 16 КБ.
+            let ws = if std::env::var("TG_STREAM").is_ok() { ws.into_stream() } else { ws };
+            ws.send(&[0xef]).unwrap();
+            let down = Arc::new(AtomicUsize::new(0));
+            let (tls, d2) = (ws.tls.clone(), down.clone());
+            std::thread::spawn(move || {
+                let mut buf = buf;
+                loop {
+                    while let Some((_, op, p, used)) = ws_parse(&buf) {
+                        buf.drain(..used);
+                        if op == 2 {
+                            d2.fetch_add(p.len(), Ordering::Relaxed);
+                        } else if op == 8 {
+                            println!("worker: close {:?}", String::from_utf8_lossy(&p.get(2..).unwrap_or_default()));
+                        }
+                    }
+                    if !tls.recv(&mut buf).is_ok_and(|n| n > 0) {
+                        break;
+                    }
+                }
+                println!("worker: reader ended");
+            });
+            run("worker", &|b| ws.send(b), &down);
+        }
+    }
+
     #[test]
     #[ignore]
     fn live_req_pq() {
@@ -1200,7 +1845,9 @@ mod tests {
             let probe = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = probe.local_addr().unwrap().port();
             drop(probe);
-            let cfg = Config { port, secret: secret_hex.clone(), fragment, ..Default::default() };
+            // TG_WORKER — проверить через свой Worker.
+            let cf_workers: Vec<String> = std::env::var("TG_WORKER").map(|w| vec![w]).unwrap_or_default();
+            let cfg = Config { port, secret: secret_hex.clone(), fragment, cf_workers, ..Default::default() };
             let p = TgProxy::start(&cfg).unwrap();
             let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
             c.set_read_timeout(Some(Duration::from_secs(40))).unwrap();

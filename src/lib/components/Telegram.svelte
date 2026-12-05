@@ -5,6 +5,7 @@
   import { app, act, toast } from "$lib/state.svelte";
   import { t } from "$lib/i18n.svelte";
   import { TG_WORKER_CODE } from "$lib/tgWorker";
+  import SrvDpi from "./SrvDpi.svelte";
   import Switch from "./Switch.svelte";
   import SubTabs from "./SubTabs.svelte";
   import { Copy, Send, RefreshCw, Cloud, Eye, EyeOff } from "@lucide/svelte";
@@ -21,7 +22,7 @@
   let sub = $state<"main" | "routes">("main");
   /** Своё на подвкладке Routes (отличия от стандартного) — для значка. */
   const routesCount = $derived(
-    cfg ? cfg.cf_workers.length + (cfg.cf_domains.length ? 1 : 0) + (cfg.sni ? 1 : 0) + (!cfg.cf_proxy ? 1 : 0) : 0,
+    cfg ? cfg.cf_workers.length + (cfg.worker_first ? 1 : 0) + (st?.srvdpi.config.tg ? 1 : 0) + (cfg.cf_domains.length ? 1 : 0) + (cfg.sni ? 1 : 0) + (!cfg.cf_proxy ? 1 : 0) + (!cfg.fragment ? 1 : 0) : 0,
   );
 
   const lines = (v: string[]) => v.join("\n");
@@ -90,7 +91,7 @@
       bind:value={sub}
       tabs={[
         { id: "main", label: "Main", title: t("Включение и подключение Telegram", "On/off and connecting Telegram") },
-        { id: "routes", label: "Routes", badge: routesCount || null, title: t("Запасные пути: подмена SNI, CF-прокси, свой Worker", "Fallback paths: SNI override, CF proxy, own Worker") },
+        { id: "routes", label: "Routes", badge: routesCount || null, title: t("Запасные пути и обход: подмена SNI, CF-прокси, свой Worker, нарезка, zapret2", "Fallback paths and bypass: SNI override, CF proxy, own Worker, splitting, zapret2") },
       ]} />
     {#if sub === "main"}
     <section class="card block hero">
@@ -148,15 +149,6 @@
       </div>
     </section>
 
-    <section class="card opts">
-      <div class="opt">
-        <div>
-          <div class="label">{t("нарезка clienthello", "split clienthello")}</div>
-          <div class="hint faint mono">{t("TLS к Telegram и Cloudflare — с нарезкой, как в прокси-обходчике; без неё у многих провайдеров не работает", "TLS to Telegram and Cloudflare with a split hello, as in the bypass proxy; many ISPs need it")}</div>
-        </div>
-        <Switch checked={cfg.fragment} disabled={app.busy} onchange={(v) => save({ fragment: v })} />
-      </div>
-    </section>
     {:else}
     <section class="card opts">
       <div class="opt">
@@ -202,9 +194,24 @@
           <textarea class="textarea" rows="4" spellcheck="false" placeholder={t(`пусто — встроенные (${st.default_cf.length})`, `empty — built-in (${st.default_cf.length})`)} bind:value={text.cf_domains}></textarea>
         </label>
       </div>
+      <div class="opt">
+        <div>
+          <div class="label">{t("сначала свой worker", "own worker first")}</div>
+          <div class="hint faint mono">
+            {t(
+              "Соединения сразу идут в свой Worker, без попытки прямого WebSocket. Включите, если прямой WebSocket у вас не работает: иначе каждое соединение к DC из маршрутов сначала ждёт его таймаута (5–20 с), и сообщения висят.",
+              "Connections go straight to your Worker without trying the direct WebSocket. Turn on if the direct WebSocket does not work for you: otherwise every connection to a DC from the routes first waits for its timeout (5–20 s) and messages hang.",
+            )}
+            {#if cfg.worker_first && !cfg.cf_workers.length}<span class="warn"> {t("Сначала добавьте свой Worker ниже.", "Add your own Worker below first.")}</span>{/if}
+          </div>
+        </div>
+        <Switch checked={cfg.worker_first} disabled={app.busy} onchange={(v) => save({ worker_first: v })} />
+      </div>
       <div class="actions">
         <span class="hint faint mono grow">
-          {t("Порядок: прямой WebSocket → свой Worker → CF-прокси → TCP к дата-центру. Встроенные CF-домены могут перестать работать — тогда помогут свои.", "Order: direct WebSocket → own Worker → CF proxy → TCP to the data center. Built-in CF domains may stop working — then your own help.")}
+          {cfg.worker_first && cfg.cf_workers.length
+            ? t("Порядок: свой Worker → прямой WebSocket → CF-прокси → TCP к дата-центру.", "Order: own Worker → direct WebSocket → CF proxy → TCP to the data center.")
+            : t("Порядок: прямой WebSocket → свой Worker → CF-прокси → TCP к дата-центру. Встроенные CF-домены могут перестать работать — тогда помогут свои.", "Order: direct WebSocket → own Worker → CF proxy → TCP to the data center. Built-in CF domains may stop working — then your own help.")}
         </span>
         <button class="btn sm" disabled={app.busy || !listsDirty} onclick={saveLists}>{t("Сохранить", "Save")}</button>
       </div>
@@ -224,6 +231,26 @@
         <pre class="code mono">{TG_WORKER_CODE}</pre>
       </details>
     </section>
+
+    <!-- Обход рядом, как в Xray и Tor: нарезка своими силами и zapret2. -->
+    <section class="card opts">
+      <div class="opt">
+        <div>
+          <div class="label">{t("нарезка clienthello в telegram", "split clienthello in telegram")}</div>
+          <div class="hint faint mono">
+            {t(
+              "TLS к Telegram и Cloudflare — с нарезкой ClientHello теми же приёмами, что в прокси-обходчике (сам прокси-обходчик не нужен). Без неё у многих провайдеров не работает. Если соединения со своим Worker'ом замирают после первого обмена — нарезка не поможет, нужен zapret2 ниже.",
+              "TLS to Telegram and Cloudflare with a split ClientHello, using the bypass proxy's techniques (the bypass proxy itself is not needed). Many ISPs need it. If connections to your Worker freeze after the first exchange, splitting won't help — use zapret2 below.",
+            )}
+          </div>
+        </div>
+        <Switch checked={cfg.fragment} disabled={app.busy} onchange={(v) => save({ fragment: v })} />
+      </div>
+    </section>
+
+    {#if cfg.cf_workers.length}
+      <SrvDpi which="tg" pickable view={st.srvdpi} onview={(v) => (st = { ...st!, srvdpi: v })} reload={async () => (await api.tgStatus()).srvdpi} />
+    {/if}
     {/if}
   {/if}
 </div>

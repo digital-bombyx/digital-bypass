@@ -321,7 +321,7 @@ pub fn handshake(ip: IpAddr, host: &str, split: bool, rcvbuf: usize) -> Outcome 
         Ok(c) => c,
         Err(e) => return fail(Probe::TlsError, e.to_string(), 0),
     };
-    let mut tls = rustls::StreamOwned::new(conn, Fragmenting { inner: tcp, first: split, got: 0 });
+    let mut tls = rustls::StreamOwned::new(conn, Fragmenting { inner: tcp, first: split, disorder: true, got: 0 });
     while tls.conn.is_handshaking() {
         if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
             let (p, d) = classify(&e);
@@ -338,6 +338,10 @@ pub(crate) struct Fragmenting {
     pub(crate) inner: TcpStream,
     /// Первая запись ещё не ушла (и её надо нарезать).
     pub(crate) first: bool,
+    /// Первая часть — с TTL=1 (теряется по дороге и приходит повтором). Только
+    /// для разовой проверки рукопожатия: в долгом соединении после этого
+    /// данные замирают (Worker Telegram подключался, но не отвечал).
+    pub(crate) disorder: bool,
     /// Сколько байт пришло от сервера.
     pub(crate) got: usize,
 }
@@ -354,8 +358,11 @@ impl std::io::Write for Fragmenting {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
         if self.first {
             self.first = false;
-            let o = crate::proxy::SplitOpts { split: "chunk".into(), records: true, chunk: 4, ..Default::default() };
-            crate::proxy::send_parts(&mut self.inner, &crate::proxy::split_with(b, &o), true, false)?;
+            // Разрез посреди SNI, отдельными TLS-записями. Мелкая нарезка (по 4 байта,
+            // первый байт отдельно) не проходит к Cloudflare: рукопожатие молча
+            // висит до таймаута — Worker и CF-прокси Telegram не подключались.
+            let o = crate::proxy::SplitOpts { split: "sni".into(), records: true, ..Default::default() };
+            crate::proxy::send_parts(&mut self.inner, &crate::proxy::split_with(b, &o), self.disorder, false)?;
             return Ok(b.len());
         }
         self.inner.write(b)

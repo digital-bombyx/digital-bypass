@@ -15,7 +15,7 @@
     reload,
     pickable = false,
   }: {
-    which: "xray" | "tor";
+    which: "xray" | "tor" | "tg";
     view: SrvdpiView;
     onview: (v: SrvdpiView) => void;
     /** Свежее состояние — пока идёт подбор. */
@@ -64,7 +64,7 @@
       const best = r.config.strategy;
       const won = r.pick.find((x) => x.n === best && x.n !== 0);
       const base = r.pick.filter((x) => isBase(x.n)).sort((a, b) => b.alive - a.alive)[0];
-      const what = which === "xray" ? t("серверов", "servers") : t("мостов", "bridges");
+      const what = which === "xray" ? t("серверов", "servers") : which === "tg" ? t("запросов", "requests") : t("мостов", "bridges");
       if (won && base && won.alive > base.alive) toast(t(`Включена стратегия #${best}: отвечают ${won.alive} из ${won.total} ${what} (без обхода — ${base.alive})`, `Strategy #${best} is on: ${won.alive} of ${won.total} ${what} answer (without it — ${base.alive})`), "ok");
       else toast(t(`Ни одна стратегия не оживила больше ${what}, чем без обхода`, `No strategy brought more ${what} to life than going without it`));
     } catch (e) {
@@ -99,9 +99,14 @@
 <section class="card block">
   <div class="opt">
     <div>
-      <div class="label"><Shield size={11} /> {which === "xray" ? t("xray через zapret2", "xray through zapret2") : t("мосты через zapret2", "bridges through zapret2")}</div>
+      <div class="label"><Shield size={11} /> {which === "xray" ? t("xray через zapret2", "xray through zapret2") : which === "tg" ? t("telegram через zapret2", "telegram through zapret2") : t("мосты через zapret2", "bridges through zapret2")}</div>
       <div class="hint faint mono">
-        {which === "xray"
+        {which === "tg"
+          ? t(
+              "Отдельный winws2 только на адреса своих Worker'ов: фейковые пакеты и нарезка ClientHello. Нужен, если провайдер замораживает WebSocket к workers.dev после первого обмена — Telegram пишет «online», но сообщения не уходят. Адреса Cloudflare общие: стратегия затронет и другие сайты на тех же адресах.",
+              "A separate winws2 only on the addresses of your own Workers: fake packets and ClientHello splitting. Needed when the ISP freezes the WebSocket to workers.dev after the first exchange — Telegram shows “online” but messages do not go out. Cloudflare addresses are shared: the strategy also touches other sites on the same addresses.",
+            )
+          : which === "xray"
           ? t(
               "Отдельный winws2 только на адреса серверов Xray: фейковые пакеты и нарезка ClientHello, которых не умеет нарезка в xray. Для серверов, которые не отвечают даже с нарезкой. Остальной трафик не затрагивается.",
               "A separate winws2 only on the Xray server addresses: fake packets and ClientHello splitting that xray's own splitting cannot do. For servers that stay silent even with splitting. Other traffic is untouched.",
@@ -113,7 +118,7 @@
         {#if !view.admin}<span class="warn"> {t("Нужны права администратора.", "Administrator rights required.")}</span>{/if}
       </div>
     </div>
-    <Switch checked={on} disabled={app.busy || picking || !view.admin} onchange={(v) => set({ [which]: v }, v ? t("zapret2 для серверов включён", "zapret2 for servers is on") : t("zapret2 для серверов выключен", "zapret2 for servers is off"))} />
+    <Switch checked={on} disabled={app.busy || picking || !view.admin} onchange={(v) => set({ [which]: v }, v ? t("zapret2 включён", "zapret2 is on") : t("zapret2 выключен", "zapret2 is off"))} />
   </div>
 
   <div class="actions">
@@ -126,7 +131,7 @@
     </label>
     <span class="grow"></span>
     {#if pickable}
-      <button class="btn sm" disabled={(app.busy && !picking) || !view.admin} onclick={pick} title={which === "xray" ? t("Проверить задержку серверов без обхода и с каждой стратегией, включить лучшую", "Test server latency without the bypass and with each strategy, turn on the best one") : t("Проверить свои мосты webtunnel и обычные без обхода и с каждой стратегией, включить лучшую", "Check your webtunnel and vanilla bridges without the bypass and with each strategy, turn on the best one")}>
+      <button class="btn sm" disabled={(app.busy && !picking) || !view.admin} onclick={pick} title={which === "tg" ? t("Отправить через свой Worker по три запроса к Telegram без обхода и с каждой стратегией, включить лучшую", "Send three requests to Telegram through your Worker without the bypass and with each strategy, turn on the best one") : which === "xray" ? t("Проверить задержку серверов без обхода и с каждой стратегией, включить лучшую", "Test server latency without the bypass and with each strategy, turn on the best one") : t("Проверить свои мосты webtunnel и обычные без обхода и с каждой стратегией, включить лучшую", "Check your webtunnel and vanilla bridges without the bypass and with each strategy, turn on the best one")}>
         {#if picking}<Square size={11} /> {t("Стоп", "Stop")} · {view.pick.length}/{total}{:else}<WandSparkles size={12} /> {t("Подобрать", "Pick")}{/if}
       </button>
     {/if}
@@ -138,7 +143,7 @@
   {#if view.running}
     <div class="hint mono state"><span class="ok">●</span> {t(`работает · стратегия #${view.strategy} · адресов: ${view.targets}`, `running · strategy #${view.strategy} · addresses: ${view.targets}`)}</div>
   {:else if on && !view.error}
-    <div class="hint faint mono">{which === "xray" ? t("включится вместе с Xray", "starts together with Xray") : t("включится вместе с Tor (нужны webtunnel или обычные мосты)", "starts together with Tor (needs webtunnel or vanilla bridges)")}</div>
+    <div class="hint faint mono">{which === "tg" ? t("включится вместе с Telegram-прокси (нужен свой Worker)", "starts together with the Telegram proxy (needs your own Worker)") : which === "xray" ? t("включится вместе с Xray", "starts together with Xray") : t("включится вместе с Tor (нужны webtunnel или обычные мосты)", "starts together with Tor (needs webtunnel or vanilla bridges)")}</div>
   {/if}
   {#if view.error}<div class="err mono">{view.error}</div>{/if}
 
@@ -152,8 +157,8 @@
         </div>
       {/each}
     </div>
-    {#if !picking && winner === null}<div class="hint faint mono">{which === "xray" ? t("Ни одна стратегия не оживила больше серверов, чем без обхода: на этой сети они не нужны.", "No strategy revived more servers than going without it: they are not needed on this network.") : t("Ни одна стратегия не оживила больше мостов, чем без обхода: на этой сети они не нужны.", "No strategy revived more bridges than going without it: they are not needed on this network.")}</div>{/if}
-    {#if picking}<div class="hint faint mono">{which === "xray" ? t("каждая стратегия — проверка задержки всех серверов, это несколько минут", "each strategy means a latency test of all servers, this takes a few minutes") : t("каждая стратегия — проверка всех мостов (до 16), это до 10 минут", "each strategy means checking every bridge (up to 16), this takes up to 10 minutes")}</div>{/if}
+    {#if !picking && winner === null}<div class="hint faint mono">{which === "tg" ? t("Ни одна стратегия не помогла: провайдер не мешает Worker'у или режет его иначе.", "No strategy helped: the ISP does not interfere with the Worker or blocks it differently.") : which === "xray" ? t("Ни одна стратегия не оживила больше серверов, чем без обхода: на этой сети они не нужны.", "No strategy revived more servers than going without it: they are not needed on this network.") : t("Ни одна стратегия не оживила больше мостов, чем без обхода: на этой сети они не нужны.", "No strategy revived more bridges than going without it: they are not needed on this network.")}</div>{/if}
+    {#if picking}<div class="hint faint mono">{which === "tg" ? t("каждая стратегия — три запроса через Worker на каждый его адрес, это 3–5 минут", "each strategy means three requests through the Worker per address, this takes 3–5 minutes") : which === "xray" ? t("каждая стратегия — проверка задержки всех серверов, это несколько минут", "each strategy means a latency test of all servers, this takes a few minutes") : t("каждая стратегия — проверка всех мостов (до 16), это до 10 минут", "each strategy means checking every bridge (up to 16), this takes up to 10 minutes")}</div>{/if}
   {/if}
   <div class="hint faint mono">{t("Стратегии: igareck/anti-dpi-for-russia (GPL-3.0), движок zapret2 bol-van.", "Strategies: igareck/anti-dpi-for-russia (GPL-3.0), zapret2 engine by bol-van.")}</div>
 </section>

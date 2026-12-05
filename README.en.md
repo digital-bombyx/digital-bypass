@@ -76,6 +76,9 @@ DPI bypass **without admin rights and without a driver** — for work PCs and wh
 
 A local MTProto proxy for Telegram Desktop — a port of [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) (Flowseal, MIT). Traffic goes over WebSocket to Telegram's web endpoints; if they are unreachable — through your own Cloudflare Worker or a CF proxy (domains behind Cloudflare), as a last resort — direct TCP. TLS to Telegram and Cloudflare uses a split ClientHello, as in the bypass proxy; the direct route can override the SNI (e.g. with a whitelisted name). Connecting Telegram takes one click (a `tg://proxy` link). Messages stay MTProto-encrypted.
 
+- **Your Worker first**: connections go straight to your Worker, without waiting for direct WebSocket.
+- **Telegram through zapret2**: if the ISP freezes connections to workers.dev after the first exchange (the proxy is "online" but messages don't send), a zapret2 strategy is applied to the Worker's addresses. "Pick" tests strategies with real Telegram requests through the Worker.
+
 ### 🧅 Tor
 
 For what zapret and splitting cannot fix: IP-blocked sites, geo-restrictions, .onion addresses. Ships `tor.exe` and `lyrebird` from the official [Tor Expert Bundle](https://www.torproject.org/download/tor/) (16.0.1, SHA-256 checked at build time; check it yourself against [sha256sums-signed-build.txt](https://archive.torproject.org/tor-package-archive/torbrowser/16.0.1/sha256sums-signed-build.txt)).

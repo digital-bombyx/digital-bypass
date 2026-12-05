@@ -235,7 +235,7 @@ export type TorStatus = {
 };
 
 /** Обход zapret2 (winws2) для серверов Xray и мостов Tor, стратегии Golden igareck. */
-export type SrvdpiConfig = { xray: boolean; tor: boolean; strategy: number };
+export type SrvdpiConfig = { xray: boolean; tor: boolean; tg: boolean; strategy: number };
 export type SrvdpiStrategy = { n: number; family: string; chain: string; kind: string; name: string; args: string[]; init: string | null };
 export type SrvdpiPickRow = { n: number; alive: number; total: number; avg_ms: number | null; error: string | null };
 export type SrvdpiView = {
@@ -247,7 +247,7 @@ export type SrvdpiView = {
   picking: boolean;
   pick: SrvdpiPickRow[];
   /** Для чего был подбор. */
-  pick_for: "xray" | "tor" | "";
+  pick_for: "xray" | "tor" | "tg" | "";
   admin: boolean;
 };
 /** `zapret` — мост отвечает только через zapret2 с этой стратегией. */
@@ -296,6 +296,7 @@ export type TgConfig = {
   cf_proxy: boolean;
   cf_domains: string[];
   cf_workers: string[];
+  worker_first: boolean;
   sni: string;
   enabled: boolean;
 };
@@ -318,6 +319,7 @@ export type TgStatus = {
   };
   link: string;
   default_cf: string[];
+  srvdpi: SrvdpiView;
 };
 
 export type Probe = "ok" | "tcp_fail" | "tls_reset" | "tls_timeout" | "tls_cert" | "tls_error";
@@ -511,7 +513,7 @@ export const api = {
   xraySpeedStop: () => invoke<void>("xray_speed_stop"),
   srvdpiCatalog: () => invoke<SrvdpiStrategy[]>("srvdpi_catalog"),
   srvdpiSet: (config: SrvdpiConfig) => invoke<SrvdpiView>("srvdpi_set", { config }),
-  srvdpiPick: (which: "xray" | "tor") => invoke<SrvdpiView>("srvdpi_pick", { which }),
+  srvdpiPick: (which: "xray" | "tor" | "tg") => invoke<SrvdpiView>("srvdpi_pick", { which }),
   srvdpiPickStop: () => invoke<void>("srvdpi_pick_stop"),
   xrayLog: () => invoke<string[]>("xray_log"),
   xraySetDomains: (domains: string[], scope?: TorScope) => invoke<XrayStatus>("xray_set_domains", { domains, scope: scope ?? null }),

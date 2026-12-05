@@ -72,7 +72,7 @@ const tor: any = {
   proxy_port: 8881,
   finding: false,
 };
-const srv: any = { config: { xray: false, tor: false, strategy: 1 }, running: false, strategy: null, targets: 0, error: null, picking: false, pick: [], pick_for: "", admin: true };
+const srv: any = { config: { xray: false, tor: false, tg: false, strategy: 1 }, running: false, strategy: null, targets: 0, error: null, picking: false, pick: [], pick_for: "", admin: true };
 xr.srvdpi = srv;
 tor.srvdpi = srv;
 const srvCatalog = [
@@ -84,7 +84,7 @@ const srvCatalog = [
   [40, "Реальный ClientHello + fake + multisplit", "MD5", "Реальный ClientHello (MD5) + multisplit"],
 ].map(([n, family, kind, name]) => ({ n, family, chain: String(family).replace(/^Реальный ClientHello \+ |^Именованный /, ""), kind, name, args: [], init: null }));
 const srvSync = () => {
-  const on = (srv.config.xray && xr.status.running) || (srv.config.tor && tor.status.running);
+  const on = (srv.config.xray && xr.status.running) || (srv.config.tor && tor.status.running) || (srv.config.tg && tg.config.enabled && tg.config.cf_workers.length > 0);
   Object.assign(srv, { running: on, strategy: on ? srv.config.strategy : null, targets: on ? 2 : 0 });
 };
 const targets = ["DiscordMain", "DiscordGateway", "YouTubeWeb", "GoogleMain", "CloudflareWeb"];
@@ -190,11 +190,14 @@ const tg: any = {
     cf_proxy: true,
     cf_domains: [],
     cf_workers: [],
+    worker_first: false,
     sni: "",
     enabled: false,
   },
   stats: { running: false, active: 0, total: 0, ws: 0, cf: 0, worker: 0, fronted: 0, tcp: 0, bad: 0, failed: 0, bytes_up: 0, bytes_down: 0, last_error: null },
   link: "tg://proxy?server=127.0.0.1&port=1443&secret=dd3f1c0a9b7e5d4c2b1a0f9e8d7c6b5a49",
+  // Тот же объект, что у Xray и Tor: обход zapret2 общий.
+  srvdpi: srv,
   default_cf: Array.from({ length: 20 }, (_, i) => `cf${i}.co.uk`),
 };
 

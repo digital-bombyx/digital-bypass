@@ -910,13 +910,14 @@ struct TgStatus {
     stats: telegram::Stats,
     link: String,
     default_cf: Vec<String>,
+    srvdpi: SrvdpiView,
 }
 
 fn tg_status_of(state: &AppState) -> TgStatus {
     let config = state.settings.lock().unwrap().tg.clone();
     let stats = state.tg.lock().unwrap().as_ref().map(|p| p.stats()).unwrap_or_default();
     let link = telegram::link("127.0.0.1", config.port, &config.secret);
-    TgStatus { config, stats, link, default_cf: telegram::default_cf_domains() }
+    TgStatus { config, stats, link, default_cf: telegram::default_cf_domains(), srvdpi: srvdpi_view(state) }
 }
 
 /// Сводка по модулям для бокового меню: off | starting | on | error.
@@ -1001,18 +1002,22 @@ impl AppState {
         self.tg.lock().unwrap().take();
         // Дать старому слушателю отпустить порт.
         std::thread::sleep(std::time::Duration::from_millis(120));
+        telegram::set_journal(self.tor_work.join("telegram.log"));
         let p = telegram::TgProxy::start(&cfg)?;
         *self.tg.lock().unwrap() = Some(p);
         self.update(|s| {
             s.tg = cfg;
             s.tg.enabled = true;
         });
+        // zapret2 на адреса своих Worker'ов, если включён.
+        self.srvdpi_refresh();
         Ok(())
     }
 
     fn tg_stop(&self) {
         self.tg.lock().unwrap().take();
         self.update(|s| s.tg.enabled = false);
+        self.srvdpi_refresh();
     }
 }
 
@@ -1325,6 +1330,9 @@ impl AppState {
         if let Some(t) = tor.filter(|_| c.tor) {
             hosts.extend(srvdpi::tor_hosts(t));
         }
+        if let Some(t) = self.tg_running_cfg().filter(|_| c.tg) {
+            hosts.extend(telegram::worker_targets(&t));
+        }
         let set_err = |e: Option<String>| *self.srvdpi_error.lock().unwrap() = e;
         if hosts.is_empty() {
             let old = self.srvdpi.lock().unwrap().take();
@@ -1366,6 +1374,11 @@ impl AppState {
         let x = self.xray.lock().unwrap().is_some().then_some(x);
         let t = self.tor.lock().unwrap().is_some().then_some(t);
         self.srvdpi_sync(x.as_ref(), t.as_ref());
+    }
+
+    fn tg_running_cfg(&self) -> Option<telegram::Config> {
+        let t = self.settings.lock().unwrap().tg.clone();
+        self.tg.lock().unwrap().is_some().then_some(t)
     }
 
     fn tor_running_cfg(&self) -> Option<tor::Config> {
@@ -1469,7 +1482,7 @@ fn srvdpi_set(state: State<AppState>, config: srvdpi::Config) -> R<SrvdpiView> {
     if srvdpi::find(config.strategy).is_none() {
         return Err(tr!("нет такой стратегии", "no such strategy"));
     }
-    if (config.xray || config.tor) && !winapi::is_admin() {
+    if (config.xray || config.tor || config.tg) && !winapi::is_admin() {
         return Err(tr!("нужны права администратора: winws2 работает с драйвером WinDivert", "administrator rights required: winws2 uses the WinDivert driver"));
     }
     state.update(|s| s.srvdpi = config);
@@ -1484,6 +1497,9 @@ fn srvdpi_set(state: State<AppState>, config: srvdpi::Config) -> R<SrvdpiView> {
 #[tauri::command(async)]
 fn srvdpi_pick(state: State<AppState>, which: Option<String>) -> R<SrvdpiView> {
     let tor_mode = which.as_deref() == Some("tor");
+    // Telegram: ответ дата-центра через свой Worker (три запроса подряд).
+    let tg_mode = which.as_deref() == Some("tg");
+    let tgcfg = state.settings.lock().unwrap().tg.clone();
     state.require_admin()?;
     let zdir = state.dir()?;
     // Что проверяем: серверы Xray или мосты, и их адреса для фильтра.
@@ -1494,7 +1510,12 @@ fn srvdpi_pick(state: State<AppState>, which: Option<String>) -> R<SrvdpiView> {
     let entries: Vec<&xray::Entry> = xcfg.servers.iter().take(PICK_MAX).collect();
     let lines: Vec<String> = srvdpi::tor_pick_lines(&tcfg).into_iter().take(PICK_MAX_BRIDGES).collect();
     let (xdir, tdir) = (state.xray_dir.clone(), state.tor_dir.clone());
-    let hosts: Vec<(String, u16)> = if tor_mode {
+    let hosts: Vec<(String, u16)> = if tg_mode {
+        if tgcfg.cf_workers.is_empty() {
+            return Err(tr!("нет своего Worker'а: добавьте его на вкладке Telegram → Routes", "no Worker of your own: add one on Telegram → Routes"));
+        }
+        telegram::worker_targets(&tgcfg)
+    } else if tor_mode {
         tdir.as_ref().ok_or_else(|| tr!("В этой сборке нет Tor", "This build has no Tor"))?;
         if lines.is_empty() {
             return Err(tr!(
@@ -1518,7 +1539,7 @@ fn srvdpi_pick(state: State<AppState>, which: Option<String>) -> R<SrvdpiView> {
         return Err(tr!("проверка уже идёт", "a test is already running"));
     }
     // Чей подбор — сразу: вкладка, открытая заново, по нему узнаёт, что он идёт.
-    *state.srvdpi_pick_for.lock().unwrap() = if tor_mode { "tor" } else { "xray" }.into();
+    *state.srvdpi_pick_for.lock().unwrap() = if tg_mode { "tg" } else if tor_mode { "tor" } else { "xray" }.into();
     state.srvdpi_pick.lock().unwrap().clear();
     state.srvdpi_pick_active.store(true, Ordering::SeqCst);
     // Проверщик мостов — один lyrebird на весь подбор.
@@ -1540,17 +1561,24 @@ fn srvdpi_pick(state: State<AppState>, which: Option<String>) -> R<SrvdpiView> {
     let old = state.srvdpi.lock().unwrap().take();
     drop(old);
     let work = xray_work(&state).join("pick");
-    let total = if tor_mode { lines.len() } else { entries.len() };
+    let mut total = if tor_mode { lines.len() } else { entries.len() };
     let measure = |dial: xray::Dial| -> R<Vec<u64>> {
+        if tg_mode {
+            return Ok(telegram::worker_probe(&tgcfg).0);
+        }
         match &checker {
             Some(c) => Ok(c.check(&lines).into_iter().flatten().collect()),
             None => Ok(xray::test(xdir.as_deref().unwrap(), &work, &entries, PICK_TIMEOUT, dial)?.into_iter().filter_map(|p| p.ms).collect()),
         }
     };
+    if tg_mode {
+        // Запросов в проверке: по три на каждый адрес Worker'а.
+        total = telegram::worker_probe_total(&tgcfg);
+    }
     // Xray: ещё строки «нарезка в xray» и «через прокси-обходчик» (если он работает) —
     // сравнить с тем, что умеют без zapret2.
-    let via = proxy_port_if_running(&state).filter(|_| !tor_mode && !xcfg.tun);
-    let extra: Vec<u32> = if tor_mode { vec![] } else { std::iter::once(srvdpi::FRAGMENT_ROW).chain(via.map(|_| srvdpi::PROXY_ROW)).collect() };
+    let via = proxy_port_if_running(&state).filter(|_| !tor_mode && !tg_mode && !xcfg.tun);
+    let extra: Vec<u32> = if tor_mode || tg_mode { vec![] } else { std::iter::once(srvdpi::FRAGMENT_ROW).chain(via.map(|_| srvdpi::PROXY_ROW)).collect() };
     let numbers: Vec<u32> = std::iter::once(0).chain(extra).chain(srvdpi::catalog().iter().map(|s| s.n)).collect();
     for n in numbers {
         if state.srvdpi_pick_stop.load(Ordering::SeqCst) {
@@ -1589,7 +1617,9 @@ fn srvdpi_pick(state: State<AppState>, which: Option<String>) -> R<SrvdpiView> {
     if let Some(n) = best {
         state.update(|s| {
             s.srvdpi.strategy = n;
-            if tor_mode {
+            if tg_mode {
+                s.srvdpi.tg = true;
+            } else if tor_mode {
                 s.srvdpi.tor = true;
             } else {
                 s.srvdpi.xray = true;

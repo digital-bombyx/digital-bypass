@@ -1167,7 +1167,7 @@ impl Shared {
         ));
         for a in self.resolve(wh, 443).into_iter().filter(|a| a.is_ipv4()).take(3) {
             match crate::telegram::Ws::connect(a, wh, &path, w.fragment) {
-                Ok(r) => return Ok(r),
+                Ok((ws, early)) => return Ok((ws.into_stream(), early)),
                 Err(e) => {
                     let why = worker_reason(&e.to_string());
                     last = std::io::Error::other(format!("Worker {wh}: {why}"));
