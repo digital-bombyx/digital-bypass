@@ -2809,6 +2809,65 @@ fn fallback_apply(app: &AppHandle, site: &str, choice: Option<&str>) {
     }
 }
 
+/// Соединения через свой Worker раз за разом замирают: предложить «telegram через zapret2».
+fn tg_freeze_ask(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (on, already) = {
+        let s = state.settings.lock().unwrap();
+        (s.fallback_notify, s.srvdpi.tg)
+    };
+    if !on || already {
+        return;
+    }
+    let h = app.clone();
+    let _ = tauri_winrt_notification::Toast::new(&toast_app_id(app))
+        .title(&tr!("Telegram: свой Worker замирает", "Telegram: your Worker keeps freezing"))
+        .text1(&tr!(
+            "Соединения через Worker обрываются без ответа — похоже, провайдер их замораживает. Включить «telegram через zapret2»?",
+            "Connections through the Worker die without an answer — the ISP seems to freeze them. Turn on “telegram through zapret2”?"
+        ))
+        .duration(tauri_winrt_notification::Duration::Long)
+        .add_button(&tr!("Включить zapret2", "Turn on zapret2"), "on")
+        .add_button(&tr!("Не сейчас", "Not now"), "none")
+        .on_activated(move |arg| {
+            let h = h.clone();
+            std::thread::spawn(move || tg_freeze_apply(&h, arg.as_deref()));
+            Ok(())
+        })
+        .show();
+}
+
+/// Кнопка уведомления о заморозке: включить zapret2 для Telegram с текущей стратегией.
+fn tg_freeze_apply(app: &AppHandle, choice: Option<&str>) {
+    match choice {
+        Some("on") => {}
+        Some(_) => return,
+        None => return show_main(app),
+    }
+    let state = app.state::<AppState>();
+    let r: R<u32> = (|| {
+        state.require_admin()?;
+        state.update(|s| s.srvdpi.tg = true);
+        state.srvdpi_refresh();
+        if let Some(e) = state.srvdpi_error.lock().unwrap().clone() {
+            return Err(e);
+        }
+        Ok(state.settings.lock().unwrap().srvdpi.strategy)
+    })();
+    let _ = app.emit("tg-changed", ());
+    match r {
+        Ok(n) => toast_text(
+            app,
+            &tr!("telegram через zapret2 включён", "telegram through zapret2 is on"),
+            &tr!(
+                "Стратегия #{n}. Если сообщения или медиа всё равно не уходят — Telegram → Routes → «Подобрать».",
+                "Strategy #{n}. If messages or media still don't go out — Telegram → Routes → “Pick”."
+            ),
+        ),
+        Err(e) => toast_text(app, &tr!("Не получилось включить zapret2", "Couldn't turn on zapret2"), &e),
+    }
+}
+
 /// Показать окно. Если оно было закрыто в трей (уничтожено вместе с WebView2),
 /// создать заново из конфигурации. Создание — в отдельном потоке: на Windows
 /// построение окна из обработчика событий главного потока может зависнуть.
@@ -3059,6 +3118,8 @@ pub fn run() {
             trial::watch(app.handle().clone());
             let fb = app.handle().clone();
             proxy::on_site_fail(move |site| fallback_ask(&fb, site));
+            let fz = app.handle().clone();
+            telegram::on_worker_freeze(move || tg_freeze_ask(&fz));
 
             let handle = app.handle().clone();
             app.state::<AppState>().runner.set_notify(move || {

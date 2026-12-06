@@ -495,6 +495,43 @@ fn journal(line: &str) {
     }
 }
 
+// ---------- заморозка своего Worker'а ----------
+
+/// Кого звать, когда соединения через свой Worker раз за разом замирают
+/// (провайдер морозит workers.dev — помогает «telegram через zapret2»).
+static ON_WORKER_FREEZE: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+pub fn on_worker_freeze(f: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_WORKER_FREEZE.set(Box::new(f));
+}
+
+/// Сколько замерших соединений за `FREEZE_WINDOW` — повод сказать.
+const FREEZE_COUNT: usize = 3;
+const FREEZE_WINDOW: Duration = Duration::from_secs(180);
+/// Тишина после последнего ответа, при которой соединение считается замершим.
+const FREEZE_SILENCE_MS: u64 = 8000;
+
+/// Итог соединения через Worker для распознавания заморозки (мс от начала).
+struct WsEnd<'a> {
+    total_ms: u64,
+    up_packets: u64,
+    /// Последний ответ Telegram (0 — не было).
+    last_down_ms: u64,
+    /// Последний пакет клиента.
+    last_up_ms: u64,
+    down_end: &'a str,
+}
+
+/// Замерло: клиент слал после последнего ответа, ответов не было `FREEZE_SILENCE_MS`
+/// до самого конца, а закончилось не чистым закрытием со стороны Worker'а.
+/// Так выглядит и заморозка после первого обмена, и обрыв на загрузке медиа.
+fn frozen(e: &WsEnd) -> bool {
+    e.up_packets >= 2
+        && e.last_up_ms > e.last_down_ms
+        && e.total_ms.saturating_sub(e.last_down_ms) >= FREEZE_SILENCE_MS
+        && !(e.down_end == "ws eof" || e.down_end.starts_with("ws close"))
+}
+
 // ---------- разбиение на пакеты MTProto ----------
 
 /// Режет поток на транспортные пакеты MTProto (abridged / intermediate),
@@ -925,9 +962,27 @@ struct Shared {
     up: AtomicU64,
     down: AtomicU64,
     last_error: Mutex<Option<String>>,
+    /// Когда замирали соединения через свой Worker (за последние `FREEZE_WINDOW`).
+    freezes: Mutex<Vec<std::time::Instant>>,
+    /// Уже сказали про заморозку — до перезапуска прокси больше не говорим.
+    freeze_told: AtomicBool,
 }
 
 impl Shared {
+    /// Соединение через свой Worker замерло: набралось `FREEZE_COUNT` — сказать.
+    fn note_freeze(&self) {
+        let now = std::time::Instant::now();
+        let mut f = self.freezes.lock().unwrap();
+        f.retain(|t| now.duration_since(*t) < FREEZE_WINDOW);
+        f.push(now);
+        if f.len() >= FREEZE_COUNT && !self.freeze_told.swap(true, Ordering::SeqCst) {
+            journal("worker: connections keep freezing — zapret2 for Telegram may help");
+            if let Some(cb) = ON_WORKER_FREEZE.get() {
+                cb();
+            }
+        }
+    }
+
     fn handle(&self, mut client: TcpStream) -> std::io::Result<()> {
         client.set_nodelay(true)?;
         client.set_read_timeout(Some(IO_TIMEOUT))?;
@@ -950,7 +1005,7 @@ impl Shared {
             if let Some((ws, early)) = self.worker_connect(hello.dc) {
                 ws.send(&rinit)?;
                 self.worker.fetch_add(1, Ordering::Relaxed);
-                return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label("worker"));
+                return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label("worker"), true);
             }
         }
         // 1. WebSocket к веб-фронту Telegram, если для этого DC есть маршрут
@@ -972,7 +1027,7 @@ impl Shared {
                             if sni.is_some() {
                                 self.fronted.fetch_add(1, Ordering::Relaxed);
                             }
-                            return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label(&format!("ws {domain}")));
+                            return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label(&format!("ws {domain}")), false);
                         }
                         Err(e) => {
                             let via = sni.map(|s| format!(" (SNI {s})")).unwrap_or_default();
@@ -989,7 +1044,7 @@ impl Shared {
             if let Some((ws, early)) = self.worker_connect(hello.dc) {
                 ws.send(&rinit)?;
                 self.worker.fetch_add(1, Ordering::Relaxed);
-                return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label("worker"));
+                return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label("worker"), true);
             }
         }
         // 3. CF-прокси: домены за Cloudflare пересылают WebSocket к дата-центру.
@@ -997,7 +1052,7 @@ impl Shared {
             if let Some((ws, early)) = self.cf_connect(hello.dc) {
                 ws.send(&rinit)?;
                 self.cf.fetch_add(1, Ordering::Relaxed);
-                return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label("cf"));
+                return self.bridge_ws(client, ws, early, hello.tag, clt_dec, clt_enc, tg_enc, tg_dec, label("cf"), false);
             }
         }
         // Запасной путь — TCP к дата-центру.
@@ -1073,11 +1128,15 @@ impl Shared {
         mut tg_enc: AesCtr,
         mut tg_dec: AesCtr,
         label: String,
+        worker: bool,
     ) -> std::io::Result<()> {
         let tls = ws.tls.clone();
         let t0 = std::time::Instant::now();
         let down_n = AtomicU64::new(0);
         let first_down = AtomicU64::new(0);
+        // Для распознавания заморозки: последний ответ и последний пакет клиента, мс (+1, 0 — не было).
+        let last_down = AtomicU64::new(0);
+        let mut last_up = 0u64;
         let mut up_n = 0u64;
         let mut up_packets = 0u64;
         let mut max_packet = 0usize;
@@ -1102,6 +1161,7 @@ impl Shared {
                                     if down_n.fetch_add(data.len() as u64, Ordering::Relaxed) == 0 {
                                         first_down.store(t0.elapsed().as_millis() as u64, Ordering::Relaxed);
                                     }
+                                    last_down.store(t0.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
                                     if let Err(e) = c_w.write_all(&data) {
                                         return format!("client write: {e}");
                                     }
@@ -1147,6 +1207,7 @@ impl Shared {
                         break;
                     }
                 }
+                last_up = t0.elapsed().as_millis() as u64 + 1;
                 if let Some(e) = failed {
                     break e;
                 }
@@ -1158,6 +1219,10 @@ impl Shared {
             ws.tls.shutdown();
             let _ = c_close.shutdown(Shutdown::Both);
             let down_end = down.join().unwrap_or_else(|_| "panic".into());
+            let end = WsEnd { total_ms: t0.elapsed().as_millis() as u64 + 1, up_packets, last_down_ms: last_down.load(Ordering::Relaxed), last_up_ms: last_up, down_end: &down_end };
+            if worker && frozen(&end) {
+                self.note_freeze();
+            }
             journal(&format!(
                 "{label}: {} ms, up {up_n} B in {up_packets} packets (max {max_packet}), down {} B (first after {} ms), up end: {up_end}, down end: {down_end}",
                 t0.elapsed().as_millis(),
@@ -1250,6 +1315,8 @@ impl TgProxy {
             up: AtomicU64::new(0),
             down: AtomicU64::new(0),
             last_error: Mutex::new(None),
+            freezes: Mutex::new(Vec::new()),
+            freeze_told: AtomicBool::new(false),
         });
         let sh = shared.clone();
         std::thread::spawn(move || {
@@ -1914,6 +1981,20 @@ mod tests {
             });
             run("worker", &|b| ws.send(b), &down);
         }
+    }
+
+    #[test]
+    fn worker_freeze_detected() {
+        // Из журналов: обрыв на загрузке фото (issue #4) и заморозка после первого обмена.
+        let upload = WsEnd { total_ms: 19303, up_packets: 3, last_down_ms: 250, last_up_ms: 1200, down_end: "ws recv: os error 10060" };
+        let first = WsEnd { total_ms: 17822, up_packets: 2, last_down_ms: 151, last_up_ms: 300, down_end: "client write: os error 10058" };
+        assert!(frozen(&upload) && frozen(&first));
+        // Рабочие: загрузка 2 МБ с чистым закрытием; клиент закрыл сам после ответа;
+        // запрос без ответа, но закрыто через секунду.
+        let ok = WsEnd { total_ms: 60000, up_packets: 39, last_down_ms: 59000, last_up_ms: 58000, down_end: "ws eof" };
+        let answered = WsEnd { total_ms: 90000, up_packets: 10, last_down_ms: 80000, last_up_ms: 70000, down_end: "ws recv: os error 10053" };
+        let short = WsEnd { total_ms: 1500, up_packets: 2, last_down_ms: 600, last_up_ms: 1000, down_end: "ws recv: os error 10054" };
+        assert!(!frozen(&ok) && !frozen(&answered) && !frozen(&short));
     }
 
     #[test]

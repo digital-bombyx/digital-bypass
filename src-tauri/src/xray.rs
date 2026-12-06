@@ -237,14 +237,50 @@ fn insecure_vless(ob: &Value) -> bool {
     matches!(enc, None | Some("" | "none")) && !private_address(addr.unwrap_or(""))
 }
 
+/// Серверы, которые Xray отверг при разборе конфига (id → его причина). Живёт до
+/// перезапуска приложения: версия Xray та же, правило то же.
+static REJECTED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+fn reject(id: &str, why: String) {
+    REJECTED.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), why);
+}
+
 /// Почему сервер нельзя отдать Xray (None — можно).
 pub fn unusable(e: &Entry) -> Option<String> {
-    (insecure_vless(&e.server.outbound) || e.server.chain.iter().any(insecure_vless)).then(|| {
-        crate::tr!(
+    if insecure_vless(&e.server.outbound) || e.server.chain.iter().any(insecure_vless) {
+        return Some(crate::tr!(
             "VLESS без TLS и шифрования — Xray такие серверы запрещает, пропущен",
             "VLESS without TLS or encryption — Xray forbids such servers, skipped"
-        )
-    })
+        ));
+    }
+    REJECTED.lock().unwrap().as_ref().and_then(|m| m.get(&e.id)).map(|why| crate::tr!("Xray не принял сервер, пропущен: {why}", "Xray rejected the server, skipped: {why}"))
+}
+
+/// Тег соединения, на котором Xray споткнулся: «… failed to build outbound config
+/// with tag p107 > …» → `p107` (теги цепочки `p107-x` — тоже `p107`).
+fn rejected_tag(err: &str) -> Option<String> {
+    let rest = err.split("outbound config with tag ").nth(1)?;
+    let tag: String = rest.chars().take_while(|c| !c.is_whitespace() && *c != '>').collect();
+    Some(tag.split('-').next()?.to_string()).filter(|t| !t.is_empty())
+}
+
+/// Причина без обёртки: последняя часть после «>».
+fn rejected_reason(err: &str) -> String {
+    err.rsplit(" > ").next().unwrap_or(err).trim().to_string()
+}
+
+/// Проверить конфиг; если Xray отверг соединение с тегом `{prefix}{i}`, запомнить
+/// этот сервер как непригодный и вернуть его номер — вызывающий пересоберёт без него.
+fn check_or_reject(dir: &Path, path: &Path, entries: &[&Entry], prefix: &str) -> Result<Option<usize>, String> {
+    let Err(e) = check_config(dir, path) else { return Ok(None) };
+    let i = rejected_tag(&e).and_then(|t| t.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok())).filter(|i| *i < entries.len());
+    match i {
+        Some(i) => {
+            reject(&entries[i].id, rejected_reason(&e));
+            Ok(Some(i))
+        }
+        None => Err(e),
+    }
 }
 
 /// Адаптер TUN: имя, подсеть (адрес адаптера — первый), адрес, на который Windows шлёт DNS.
@@ -443,7 +479,7 @@ impl Xray {
                 "port {port} is busy (v2rayN or another program?) — change the port"
             ));
         }
-        let (sel, auto, label) = select(cfg)?;
+        select(cfg)?;
         if cfg.tun {
             if !dir.join("wintun.dll").is_file() {
                 return Err(crate::tr!("для TUN нужен wintun.dll рядом с xray.exe — пересоберите приложение (npm run sync-xray)", "TUN needs wintun.dll next to xray.exe — rebuild the app (npm run sync-xray)"));
@@ -452,11 +488,9 @@ impl Xray {
                 return Err(crate::tr!("режим TUN требует прав администратора", "TUN mode needs administrator rights"));
             }
         }
-        let conf = build(cfg, &sel, auto);
         std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
         let path = work.join("xray.json");
-        std::fs::write(&path, serde_json::to_vec_pretty(&conf).unwrap_or_default()).map_err(|e| e.to_string())?;
-        check_config(dir, &path)?;
+        let label = write_checked(cfg, dir, &path)?;
         let mut child = xray_cmd(dir)
             .args(["run", "-c"])
             .arg(&path)
@@ -694,8 +728,53 @@ impl Drop for TestXray {
     }
 }
 
+/// Записать рабочий конфиг и проверить его в Xray; вернуть подпись сервера.
+/// «Авто»: сервер, который Xray отверг (новые правила Xray), пропускается и
+/// конфиг собирается заново без него — а не падает целиком.
+fn write_checked(cfg: &Config, dir: &Path, path: &Path) -> Result<String, String> {
+    let (mut sel, auto, mut label) = select(cfg)?;
+    let mut tries = sel.len();
+    loop {
+        std::fs::write(path, serde_json::to_vec_pretty(&build(cfg, &sel, auto)).unwrap_or_default()).map_err(|e| e.to_string())?;
+        if !(auto && sel.len() > 1) || tries == 0 {
+            check_config(dir, path)?;
+            return Ok(label);
+        }
+        tries -= 1;
+        match check_or_reject(dir, path, &sel, "p")? {
+            None => return Ok(label),
+            Some(_) => (sel, _, label) = select(cfg)?,
+        }
+    }
+}
+
+/// Отсеять серверы, которые Xray не примет: разбор конфига проверки, отвергнутый
+/// запоминается (`unusable`), и так до чистого конфига.
+fn screen(dir: &Path, work: &Path, entries: &[&Entry], dial: Dial) {
+    if std::fs::create_dir_all(work).is_err() {
+        return;
+    }
+    let path = work.join("xray-screen.json");
+    for _ in 0..entries.len() {
+        let ok: Vec<&Entry> = entries.iter().copied().filter(|e| unusable(e).is_none()).collect();
+        if ok.is_empty() {
+            break;
+        }
+        // Порты для разбора не занимаются — любые.
+        let ports: Vec<u16> = (0..ok.len()).map(|i| 20000u16.wrapping_add(i as u16)).collect();
+        if std::fs::write(&path, serde_json::to_vec(&build_test(&ok, &ports, dial)).unwrap_or_default()).is_err() {
+            break;
+        }
+        if !matches!(check_or_reject(dir, &path, &ok, "o"), Ok(Some(_))) {
+            break;
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
 /// Настоящая задержка: один xray с входом на каждый сервер, запрос через каждый.
 pub fn test(dir: &Path, work: &Path, entries: &[&Entry], timeout: u32, dial: Dial) -> Result<Vec<Ping>, String> {
+    screen(dir, work, entries, dial);
     // Запрещённые Xray серверы — сразу с причиной, иначе не запустится проверка всех.
     let mut skipped: Vec<(usize, Ping)> = Vec::new();
     let all = entries;
@@ -756,6 +835,7 @@ pub struct Speed {
 /// Скорость загрузки через каждый сервер — по очереди, чтобы замеры не делили канал.
 /// `on` получает результат сразу, `stop` прерывает между серверами.
 pub fn speed_test(dir: &Path, work: &Path, entries: &[&Entry], secs: u32, dial: Dial, stop: &dyn Fn() -> bool, on: &dyn Fn(Speed)) -> Result<(), String> {
+    screen(dir, work, entries, dial);
     let entries: Vec<&Entry> = entries.iter().copied().filter(|e| unusable(e).is_none()).collect();
     if entries.is_empty() {
         return Ok(());
@@ -954,6 +1034,36 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec_pretty(&build(&c, &sel, auto)).unwrap()).unwrap();
         check_config(&dir, &path).unwrap();
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn rejected_tags() {
+        let e = "xray не принял конфиг: Failed to start: main: failed to load config files: [x.json] > infra/conf: failed to build outbound config with tag p107 > infra/conf: vless without TLS";
+        assert_eq!(rejected_tag(e).as_deref(), Some("p107"));
+        assert_eq!(rejected_tag("failed to build outbound config with tag o3-dialer > x").as_deref(), Some("o3"));
+        assert_eq!(rejected_tag("other error"), None);
+        assert_eq!(rejected_reason(e), "infra/conf: vless without TLS");
+    }
+
+    /// Сервер, который отверг сам Xray (не наше правило), пропускается в «Авто»
+    /// и в проверках: `cargo test rejected_server_skipped -- --ignored`.
+    #[test]
+    #[ignore]
+    fn rejected_server_skipped() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("xray");
+        let work = std::env::temp_dir().join("db-xray-reject");
+        std::fs::create_dir_all(&work).unwrap();
+        let mut c = cfg_with(&[&format!("vless://{U}@a.ex:443?security=tls#A"), &format!("vless://{U}@b.ex:443?security=tls#Bad"), &format!("vless://{U}@c.ex:443?security=tls#C")]);
+        c.servers[1].server.outbound["streamSettings"]["network"] = json!("bogus");
+        let label = write_checked(&c, &dir, &work.join("xray.json")).unwrap();
+        assert!(label.contains('2'), "{label}");
+        assert!(unusable(&c.servers[1]).is_some_and(|w| w.contains("bogus")));
+        assert!(unusable(&c.servers[0]).is_none() && unusable(&c.servers[2]).is_none());
+        // Проверка задержки: тот же сервер другим id — отсеивается на разборе.
+        c.servers[1].id = "other".into();
+        let all: Vec<&Entry> = c.servers.iter().collect();
+        screen(&dir, &work, &all, Dial::default());
+        assert!(unusable(&c.servers[1]).is_some());
     }
 
     /// Xray принимает конфиг с TUN (`run -test` только разбирает его, адаптер не создаётся):

@@ -121,7 +121,7 @@
     <div class="line">
       <div>
         <div class="t">{t("Предлагать запасной путь", "Offer a fallback route")}</div>
-        <div class="hint faint mono">{t("если прокси-обходчик дважды подряд не открыл сайт, Windows покажет уведомление: пустить его через Xray, через Tor или ничего не делать", "if the bypass proxy fails to open a site twice in a row, Windows shows a notification: route it via Xray, via Tor, or do nothing")}</div>
+        <div class="hint faint mono">{t("если прокси-обходчик дважды подряд не открыл сайт, Windows покажет уведомление: пустить его через Xray, через Tor или ничего не делать; если соединения Telegram через свой Worker раз за разом замирают — предложит включить zapret2 для Telegram", "if the bypass proxy fails to open a site twice in a row, Windows shows a notification: route it via Xray, via Tor, or do nothing; if Telegram connections through your Worker keep freezing, it offers to turn on zapret2 for Telegram")}</div>
       </div>
       <Switch checked={ov.fallback_notify} disabled={app.busy} onchange={(v) => act(() => api.setFallbackNotify(v))} />
     </div>
