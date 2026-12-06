@@ -1,5 +1,6 @@
 <script lang="ts">
   import PowerButton from "./PowerButton.svelte";
+  import LoadState from "./LoadState.svelte";
   import { onMount } from "svelte";
   import { api, on, type TgConfig, type TgStatus } from "$lib/api";
   import { app, act, toast } from "$lib/state.svelte";
@@ -8,6 +9,7 @@
   import SrvDpi from "./SrvDpi.svelte";
   import Switch from "./Switch.svelte";
   import SubTabs from "./SubTabs.svelte";
+  import More from "./More.svelte";
   import { Copy, Send, RefreshCw, Cloud, Eye, EyeOff } from "@lucide/svelte";
 
   let st = $state<TgStatus | null>(null);
@@ -28,13 +30,17 @@
   const lines = (v: string[]) => v.join("\n");
   const fromLines = (s: string) => s.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
 
+  /** Ошибка загрузки состояния: вкладка показывает её с кнопкой «Повторить», а не пустоту. */
+  let loadError = $state<string | null>(null);
   async function load() {
     try {
       st = await api.tgStatus();
       cfg = { ...st.config };
       text = { dc_ip: lines(cfg.dc_ip), cf_domains: lines(cfg.cf_domains), cf_workers: lines(cfg.cf_workers) };
       sniText = cfg.sni || SNI_EXAMPLE;
+      loadError = null;
     } catch (e) {
+      loadError = String(e);
       toast(String(e));
     }
   }
@@ -96,7 +102,7 @@
     {#if sub === "main"}
     <section class="card block hero">
       <div class="prompt mono">{t("telegram-прокси · MTProto → WebSocket, для Telegram Desktop", "telegram proxy · MTProto → WebSocket, for Telegram Desktop")}</div>
-      <PowerButton on={running} disabled={app.busy} onclick={toggle} />
+      <PowerButton name={t("Telegram-прокси", "the Telegram proxy")} on={running} disabled={app.busy} onclick={toggle} />
       <div class="state-line mono">
         {#if app.busy}<span class="muted">{t("подождите…", "please wait…")}</span>{:else if running}<span class="on">● 127.0.0.1:{st.config.port}</span>{:else}<span class="faint">○ {t("выключен", "off")}</span>{/if}
       </div>
@@ -123,9 +129,10 @@
     <section class="card block">
       <div class="label">{t("подключение telegram", "connect telegram")}</div>
       <div class="actions">
-        <button class="btn primary" onclick={() => act(() => api.tgOpenLink())}><Send size={13} /> {t("Открыть в Telegram", "Open in Telegram")}</button>
+        <button class="btn primary" disabled={!running} title={running ? "" : t("Сначала включите Telegram-прокси кнопкой выше", "Turn on the Telegram proxy with the button above first")} onclick={() => act(() => api.tgOpenLink())}><Send size={13} /> {t("Открыть в Telegram", "Open in Telegram")}</button>
         <button class="btn" onclick={() => copy(st!.link, t("Ссылка скопирована", "Link copied"))}><Copy size={13} /> {t("Скопировать ссылку", "Copy link")}</button>
       </div>
+      {#if !running}<div class="hint warn mono">{t("Прокси выключен: Telegram подключится к нему, только когда он работает.", "The proxy is off: Telegram can connect to it only while it runs.")}</div>{/if}
       <div class="kv mono">
         <span class="k">{t("тип", "type")}</span><span>MTProto</span>
         <span class="k">{t("сервер", "server")}</span><span>127.0.0.1</span>
@@ -143,55 +150,19 @@
       </div>
       <div class="hint faint mono">
         {t(
-          "Вручную: Telegram → Настройки → Продвинутые настройки → Тип подключения → Прокси → MTProto. Если не грузятся фото и видео — оставьте в «DC → IP» только 4:149.154.167.220.",
-          "Manually: Telegram → Settings → Advanced → Connection type → Proxy → MTProto. If photos and videos do not load, keep only 4:149.154.167.220 in \"DC → IP\".",
+          "Вручную: Telegram → Настройки → Продвинутые настройки → Тип подключения → Прокси → MTProto. Если не грузятся фото и видео — оставьте в «DC → IP» (вкладка Routes → дополнительно) только 4:149.154.167.220.",
+          "Manually: Telegram → Settings → Advanced → Connection type → Proxy → MTProto. If photos and videos do not load, keep only 4:149.154.167.220 in \"DC → IP\" (Routes tab → advanced).",
         )}
       </div>
     </section>
 
     {:else}
-    <section class="card opts">
-      <div class="opt">
-        <div class="grow">
-          <div class="label">{t("подмена sni", "sni override")}</div>
-          <div class="hint faint mono">
-            {t(
-              "для прямого WebSocket в TLS уходит другое имя (например, из белого списка), Host остаётся настоящим; если не вышло — повтор с настоящим именем",
-              "the direct WebSocket sends another name in TLS (e.g. a whitelisted one), Host stays real; on failure — retry with the real name",
-            )}
-          </div>
-          {#if cfg.sni}
-            <div class="sni-row">
-              <input class="input mono" spellcheck="false" placeholder={SNI_EXAMPLE} bind:value={sniText} onkeydown={(e) => e.key === "Enter" && sniText.trim() && save({ sni: sniText.trim() })} disabled={app.busy} />
-              <button class="btn sm" disabled={app.busy || !sniText.trim() || sniText.trim() === cfg.sni} onclick={() => save({ sni: sniText.trim() })}>{t("Сохранить", "Save")}</button>
-            </div>
-          {/if}
-        </div>
-        <Switch checked={!!cfg.sni} disabled={app.busy} onchange={(v) => save({ sni: v ? sniText.trim() || SNI_EXAMPLE : "" })} />
-      </div>
-      <div class="opt">
-        <div>
-          <div class="label">{t("cf-прокси", "cf proxy")}</div>
-          <div class="hint faint mono">{t("запасной путь через домены за Cloudflare", "fallback through domains behind Cloudflare")}</div>
-        </div>
-        <Switch checked={cfg.cf_proxy} disabled={app.busy} onchange={(v) => save({ cf_proxy: v })} />
-      </div>
-    </section>
-
     <section class="card block">
-      <div class="label"><Cloud size={11} /> {t("маршруты", "routes")}</div>
+      <div class="label"><Cloud size={11} /> {t("свой worker", "own worker")}</div>
       <div class="lists">
-        <label class="field">
-          <span class="k mono">DC → IP {t("(прямой WebSocket)", "(direct WebSocket)")}</span>
-          <textarea class="textarea" rows="4" spellcheck="false" placeholder="2:149.154.167.220" bind:value={text.dc_ip}></textarea>
-        </label>
         <label class="field">
           <span class="k mono">{t("свои Worker'ы", "own Workers")}</span>
           <textarea class="textarea" rows="4" spellcheck="false" placeholder="name.account.workers.dev" bind:value={text.cf_workers}></textarea>
-        </label>
-        <label class="field">
-          <span class="k mono">{t("свои CF-домены", "own CF domains")}</span>
-          <textarea class="textarea" rows="4" spellcheck="false" placeholder={t(`пусто — встроенные (${st.default_cf.length})`, `empty — built-in (${st.default_cf.length})`)} bind:value={text.cf_domains}></textarea>
         </label>
       </div>
       <div class="opt">
@@ -202,7 +173,7 @@
               "Соединения сразу идут в свой Worker, без попытки прямого WebSocket. Включите, если прямой WebSocket у вас не работает: иначе каждое соединение к DC из маршрутов сначала ждёт его таймаута (5–20 с), и сообщения висят.",
               "Connections go straight to your Worker without trying the direct WebSocket. Turn on if the direct WebSocket does not work for you: otherwise every connection to a DC from the routes first waits for its timeout (5–20 s) and messages hang.",
             )}
-            {#if cfg.worker_first && !cfg.cf_workers.length}<span class="warn"> {t("Сначала добавьте свой Worker ниже.", "Add your own Worker below first.")}</span>{/if}
+            {#if cfg.worker_first && !cfg.cf_workers.length}<span class="warn"> {t("Сначала добавьте свой Worker выше.", "Add your own Worker above first.")}</span>{/if}
           </div>
         </div>
         <Switch checked={cfg.worker_first} disabled={app.busy} onchange={(v) => save({ worker_first: v })} />
@@ -239,9 +210,10 @@
           <div class="label">{t("нарезка clienthello в telegram", "split clienthello in telegram")}</div>
           <div class="hint faint mono">
             {t(
-              "TLS к Telegram и Cloudflare — с нарезкой ClientHello теми же приёмами, что в прокси-обходчике (сам прокси-обходчик не нужен). Без неё у многих провайдеров не работает. Если соединения со своим Worker'ом замирают после первого обмена — нарезка не поможет, нужен zapret2 ниже.",
-              "TLS to Telegram and Cloudflare with a split ClientHello, using the bypass proxy's techniques (the bypass proxy itself is not needed). Many ISPs need it. If connections to your Worker freeze after the first exchange, splitting won't help — use zapret2 below.",
+              "TLS к Telegram и Cloudflare — с нарезкой ClientHello теми же приёмами, что в прокси-обходчике (сам прокси-обходчик не нужен). Без неё у многих провайдеров не работает. Если соединения со своим Worker'ом замирают после первого обмена — нарезка не поможет, нужен zapret2.",
+              "TLS to Telegram and Cloudflare with a split ClientHello, using the bypass proxy's techniques (the bypass proxy itself is not needed). Many ISPs need it. If connections to your Worker freeze after the first exchange, splitting won't help — use zapret2.",
             )}
+            {cfg.cf_workers.length ? t("Он ниже.", "It is below.") : t("Он появится ниже, когда добавите свой Worker.", "It appears below once you add your own Worker.")}
           </div>
         </div>
         <Switch checked={cfg.fragment} disabled={app.busy} onchange={(v) => save({ fragment: v })} />
@@ -251,7 +223,53 @@
     {#if cfg.cf_workers.length}
       <SrvDpi which="tg" pickable view={st.srvdpi} onview={(v) => (st = { ...st!, srvdpi: v })} reload={async () => (await api.tgStatus()).srvdpi} />
     {/if}
+
+    <More key="telegram.routes" active={(cfg.sni ? 1 : 0) + (!cfg.cf_proxy ? 1 : 0) + (cfg.cf_domains.length ? 1 : 0)}>
+      <div class="morebody">
+      <div class="opt">
+        <div class="grow">
+          <div class="label">{t("подмена sni", "sni override")}</div>
+          <div class="hint faint mono">
+            {t(
+              "для прямого WebSocket в TLS уходит другое имя (например, из белого списка), Host остаётся настоящим; если не вышло — повтор с настоящим именем",
+              "the direct WebSocket sends another name in TLS (e.g. a whitelisted one), Host stays real; on failure — retry with the real name",
+            )}
+          </div>
+          {#if cfg.sni}
+            <div class="sni-row">
+              <input class="input mono" spellcheck="false" placeholder={SNI_EXAMPLE} bind:value={sniText} onkeydown={(e) => e.key === "Enter" && sniText.trim() && save({ sni: sniText.trim() })} disabled={app.busy} />
+              <button class="btn sm" disabled={app.busy || !sniText.trim() || sniText.trim() === cfg.sni} onclick={() => save({ sni: sniText.trim() })}>{t("Сохранить", "Save")}</button>
+            </div>
+          {/if}
+        </div>
+        <Switch checked={!!cfg.sni} disabled={app.busy} onchange={(v) => save({ sni: v ? sniText.trim() || SNI_EXAMPLE : "" })} />
+      </div>
+      <div class="opt">
+        <div>
+          <div class="label">{t("cf-прокси", "cf proxy")}</div>
+          <div class="hint faint mono">{t("запасной путь через домены за Cloudflare", "fallback through domains behind Cloudflare")}</div>
+        </div>
+        <Switch checked={cfg.cf_proxy} disabled={app.busy} onchange={(v) => save({ cf_proxy: v })} />
+      </div>
+        <div class="lists">
+        <label class="field">
+          <span class="k mono">DC → IP {t("(прямой WebSocket)", "(direct WebSocket)")}</span>
+          <textarea class="textarea" rows="4" spellcheck="false" placeholder="2:149.154.167.220" bind:value={text.dc_ip}></textarea>
+        </label>
+        <label class="field">
+          <span class="k mono">{t("свои CF-домены", "own CF domains")}</span>
+          <textarea class="textarea" rows="4" spellcheck="false" placeholder={t(`пусто — встроенные (${st.default_cf.length})`, `empty — built-in (${st.default_cf.length})`)} bind:value={text.cf_domains}></textarea>
+        </label>
+        </div>
+        <div class="actions">
+          <span class="grow"></span>
+          <button class="btn sm" disabled={app.busy || !listsDirty} onclick={saveLists}>{t("Сохранить", "Save")}</button>
+        </div>
+      </div>
+    </More>
     {/if}
+  {:else}
+    <LoadState error={loadError} onretry={load} />
   {/if}
 </div>
 
@@ -356,6 +374,12 @@
   }
   .opts {
     padding: 4px 14px;
+  }
+  .morebody {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 4px 0 8px;
   }
   .opt {
     padding: 10px 0;

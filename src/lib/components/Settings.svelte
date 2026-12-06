@@ -129,11 +129,11 @@
       <div>
         <div class="t">{t("Служба zapret", "zapret service")}</div>
         <div class="hint faint mono">
-          {ov.status.service_installed ? t("установлена", "installed") : t("не установлена", "not installed")} · {t("режим «служба» переключается на главной", "service mode is switched on the main tab")}
+          {ov.status.service_installed ? t("установлена", "installed") : t("не установлена", "not installed")} · {t("режим «служба» переключается на вкладке Zapret2 → Bypass", "service mode is switched on the Zapret2 → Bypass tab")}
         </div>
       </div>
       {#if ov.status.service_installed}
-        <button class="btn sm danger" disabled={app.busy || !ov.admin} onclick={() => act(() => api.disable(), t("Служба удалена", "Service removed"))}
+        <button class="btn sm danger" disabled={app.busy || !ov.admin} onclick={() => confirm(t("Удалить службу zapret? Обход zapret2 выключится, пока не включите его снова.", "Remove the zapret service? The zapret2 bypass turns off until you turn it on again.")) && act(() => api.disable(), t("Служба удалена", "Service removed"))}
           >{t("Удалить", "Remove")}</button>
       {/if}
     </div>
@@ -162,7 +162,7 @@
     <div class="grid">
       <label class="mono">{t("таймаут, с", "timeout, s")} <input class="input" type="number" min="2" max="30" bind:value={timeout} /></label>
       <label class="mono">{t("потоков", "threads")} <input class="input" type="number" min="1" max="32" bind:value={parallel} /></label>
-      <button class="btn sm" onclick={saveTest}>ok</button>
+      <button class="btn sm" disabled={app.busy} onclick={saveTest}>{t("Сохранить", "Save")}</button>
     </div>
   </section>
 

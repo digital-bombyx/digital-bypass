@@ -1,9 +1,18 @@
 <script lang="ts">
-  let { checked, onchange, disabled = false }: { checked: boolean; onchange: (v: boolean) => void; disabled?: boolean } =
+  /** `label` — подпись для экранного диктора; без неё берётся заголовок строки
+   *  настройки (`.label` или `.t` рядом с переключателем). */
+  let { checked, onchange, disabled = false, label = "" }: { checked: boolean; onchange: (v: boolean) => void; disabled?: boolean; label?: string } =
     $props();
+  let el = $state<HTMLButtonElement>();
+  let auto = $state("");
+  $effect(() => {
+    if (label || !el) return;
+    const row = el.closest(".opt, .line, .row, .card");
+    auto = row?.querySelector(".label, .t")?.textContent?.trim() ?? "";
+  });
 </script>
 
-<button class="sw" class:on={checked} {disabled} role="switch" aria-checked={checked} aria-label="toggle" onclick={() => onchange(!checked)}>
+<button bind:this={el} class="sw" class:on={checked} {disabled} role="switch" aria-checked={checked} aria-label={label || auto || undefined} onclick={() => onchange(!checked)}>
   <span></span>
 </button>
 

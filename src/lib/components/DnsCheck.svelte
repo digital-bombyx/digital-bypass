@@ -98,7 +98,7 @@
         <span class="chip"></span>
         {#each report.resolvers as r (r.server)}
           <span class="k">{r.name} · {r.server}</span>
-          <span>{r.answered ? `${t("выход", "egress")} ${r.egress ?? "?"} · ${r.ms} ms` : t("нет ответа", "no answer")}</span>
+          <span>{r.answered ? `${t("выход", "egress")} ${r.egress ?? "?"} · ${r.ms} ${t("мс", "ms")}` : t("нет ответа", "no answer")}</span>
           <span class="chip" class:sage={r.answered && !report.intercepted} class:red={report.intercepted && r.answered}>{r.answered ? (report.intercepted ? t("подозр.", "suspect") : "ok") : "—"}</span>
         {/each}
         <span class="k">{t("адрес без DNS-сервера", "address with no DNS")}</span>

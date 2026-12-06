@@ -5,13 +5,17 @@
     onchange: (v: T) => void;
     disabled?: boolean;
     small?: boolean;
+    /** Подпись группы для экранного диктора. */
+    label?: string;
   };
-  let { options, value, onchange, disabled = false, small = false }: Props = $props();
+  let { options, value, onchange, disabled = false, small = false, label }: Props = $props();
 </script>
 
-<div class="seg" class:small class:disabled>
+<div class="seg" class:small class:disabled role="radiogroup" aria-label={label}>
   {#each options as o (o.value)}
     <button
+      role="radio"
+      aria-checked={o.value === value}
       class:active={o.value === value}
       {disabled}
       onclick={() => o.value !== value && onchange(o.value)}>{o.label}</button>

@@ -6,6 +6,7 @@
   import { t, i18n } from "$lib/i18n.svelte";
   import Switch from "./Switch.svelte";
   import Segmented from "./Segmented.svelte";
+  import LoadState from "./LoadState.svelte";
   import { RefreshCw, Eraser, Undo2, Check, Lock, Cable, Wifi, Network, ShieldCheck } from "@lucide/svelte";
 
   let info = $state<DnsInfo | null>(null);
@@ -25,6 +26,8 @@
   /** DoT работает у большего числа провайдеров (Quad9, Яндекс требуют HTTP/2 для DoH). */
   let stubProto = $state<"dot" | "doh">("dot");
   let stubCustom = $state("");
+  /** Ошибка первой загрузки: вместо пустой вкладки показываем её с кнопкой «Повторить». */
+  let loadError = $state<string | null>(null);
 
   const adapter = $derived(info?.adapters.find((a) => a.index === index) ?? null);
   const current = $derived(
@@ -57,7 +60,9 @@
         index = (i.adapters.find((a) => a.internet) ?? i.adapters.find((a) => a.up && a.gateway) ?? i.adapters.find((a) => a.up) ?? i.adapters[0])?.index ?? null;
       }
       if (!v4[0] && !v6[0] && preset !== "custom") choose(p.find((x) => x.id === preset) ?? p[0] ?? null);
+      loadError = null;
     } catch (e) {
+      loadError = String(e);
       toast(String(e));
     }
   }
@@ -135,6 +140,9 @@
       { id: "adapter", label: "Adapter", title: t("DNS адаптера и шифрование DoH в Windows", "Adapter DNS and Windows DoH encryption") },
       { id: "resolver", label: "Resolver", badge: stub?.running ? "on" : null, title: t("Локальный DoH/DoT-резолвер", "Local DoH/DoT resolver") },
     ]} />
+  {#if !info}
+    <LoadState error={loadError} onretry={load} />
+  {/if}
   {#if info && sub === "adapter"}
     <!-- Адаптер и его текущие DNS -->
     <section class="card block">
@@ -249,11 +257,11 @@
     {/if}
   {/if}
   {#if info && sub === "resolver"}
-    <!-- Локальный DoH-резолвер -->
+    <!-- Локальный шифрованный резолвер (DoT/DoH) -->
     <section class="card block">
       <div class="row">
         <div>
-          <div class="label">{t("локальный DoH-резолвер", "local DoH resolver")}</div>
+          <div class="label">{t("локальный шифрованный DNS (DoT/DoH)", "local encrypted DNS (DoT/DoH)")}</div>
           <div class="hint faint mono">{t("шифрованный DNS на Windows 10 и 11, слушает 127.0.0.x:53", "encrypted DNS on Windows 10 and 11, listens on 127.0.0.x:53")}</div>
         </div>
         {#if stub?.running}<span class="chip sage"><ShieldCheck size={11} /> {stub.stats?.addr}</span>{/if}

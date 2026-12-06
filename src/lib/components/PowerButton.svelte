@@ -3,10 +3,11 @@
   import { t } from "$lib/i18n.svelte";
 
   /** Большой круглый тумблер модуля (zapret2, прокси, Telegram). */
-  let { on, disabled = false, onclick }: { on: boolean; disabled?: boolean; onclick: () => void } = $props();
+  /** `name` — что включаем («Tor», «zapret2»…), для подписи кнопки. */
+  let { on, disabled = false, onclick, name = "" }: { on: boolean; disabled?: boolean; onclick: () => void; name?: string } = $props();
 </script>
 
-<button class="power" class:on {disabled} {onclick} aria-label={on ? t("Выключить", "Turn off") : t("Включить", "Turn on")}>
+<button class="power" class:on {disabled} {onclick} aria-pressed={on} aria-label={`${on ? t("Выключить", "Turn off") : t("Включить", "Turn on")}${name ? ` ${name}` : ""}`}>
   <svg viewBox="0 0 120 120" class="dial">
     <circle cx="60" cy="60" r="46" class="track" />
   </svg>

@@ -117,7 +117,7 @@
         {#each shown as i (i.sni)}
           <div class="it" title={i.detail ?? ""}>
             <span class="sni">{i.sni}</span>
-            <span class="chip {outcomeCls(i.outcome)}">{outcomeText(i.outcome)}{i.ms !== null ? ` · ${i.ms} ms` : ""}</span>
+            <span class="chip {outcomeCls(i.outcome)}">{outcomeText(i.outcome)}{i.ms !== null ? ` · ${i.ms} ${t("мс", "ms")}` : ""}</span>
           </div>
         {/each}
       </div>

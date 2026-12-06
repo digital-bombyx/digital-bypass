@@ -547,8 +547,9 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       if (args.ruDirect !== null && args.ruDirect !== undefined) tor.tor_ru_direct = args.ruDirect;
       return structuredClone(tor);
     case "tor_system_proxy":
-      tor.proxy_system = args.on;
-      if (args.on) tor.proxy_running = true;
+      // Системный прокси один на всех: Xray видит то же, что Tor.
+      tor.proxy_system = xr.proxy_system = args.on;
+      if (args.on) tor.proxy_running = xr.proxy_running = true;
       return structuredClone(tor);
     case "tor_find_bridges":
       await new Promise((r) => setTimeout(r, 1500));

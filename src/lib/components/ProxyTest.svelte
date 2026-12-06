@@ -94,11 +94,11 @@
           <span class="nm">{name(r.variant)}</span>
           <span class="sites">
             {#each r.targets as tg (tg.host)}
-              <span class="dot" class:ok={tg.ok} title={`${tg.host}: ${tg.ok ? `${tg.code} · ${tg.ms} ms` : tg.error}`}></span>
+              <span class="dot" class:ok={tg.ok} title={`${tg.host}: ${tg.ok ? `${tg.code} · ${tg.ms} ${t("мс", "ms")}` : tg.error}`}></span>
             {/each}
           </span>
           <span class="score" class:zero={!r.ok}>{r.ok}/{r.total}</span>
-          <span class="ms faint">{r.avg_ms !== null ? `${r.avg_ms} ms` : "—"}</span>
+          <span class="ms faint">{r.avg_ms !== null ? `${r.avg_ms} ${t("мс", "ms")}` : "—"}</span>
           {#if same(current, r.variant)}
             <span class="chip sage"><Check size={10} /> {t("сейчас", "current")}</span>
           {:else if r.ok > 0 && !running}

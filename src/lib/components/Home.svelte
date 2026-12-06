@@ -45,7 +45,7 @@
   <!-- Герой: тумблер -->
   <section class="card hero">
     <div class="prompt mono">zapret2 · winws2</div>
-    <PowerButton on={running} disabled={app.busy || !ov.admin || ov.testing} onclick={toggle} />
+    <PowerButton name="zapret2" on={running} disabled={app.busy || !ov.admin || ov.testing} onclick={toggle} />
     <div class="state-line mono">
       {#if app.busy}
         <span class="muted">…</span>
@@ -55,12 +55,24 @@
         <span class="faint">○ {t("выключен", "off")}</span>
       {/if}
     </div>
+    <!-- Почему кнопка неактивна — иначе непонятно, что нажимать. -->
+    {#if !ov.admin}
+      <div class="why mono">{t("Нужны права администратора: перезапустите приложение от имени администратора.", "Needs administrator rights: restart the app as administrator.")}</div>
+    {:else if ov.testing}
+      <div class="why mono">{t("Идёт тест стратегий — кнопка освободится, когда он закончится.", "A strategy test is running — the button frees up when it ends.")}</div>
+    {/if}
     <h1 class="mono">{strategyName(shown) || "—"}</h1>
     {#if shownInfo?.methods.length}
       <div class="methods mono" title={t("Техники обхода (--lua-desync) этой стратегии", "Bypass techniques (--lua-desync) of this strategy")}>
         {shownInfo.methods.join(" · ")}
       </div>
     {/if}
+    <p class="intro muted">
+      {t(
+        "zapret2 обходит DPI прямо в Windows, без серверов: драйвер WinDivert меняет первые пакеты к сайтам из списков (YouTube, Discord и др.). Не подошла стратегия — подберите её на вкладке Tests.",
+        "zapret2 bypasses DPI right in Windows, with no servers: the WinDivert driver alters the first packets to sites from the lists (YouTube, Discord, etc.). If a strategy does not fit, find one on the Tests tab.",
+      )}
+    </p>
   </section>
 
   {#if st.mode === "external"}
@@ -82,7 +94,7 @@
 
   <!-- Выбор стратегии -->
   <section class="card picker" class:open>
-    <button class="current" onclick={() => (open = !open)}>
+    <button class="current" aria-expanded={open} aria-haspopup="listbox" onclick={() => (open = !open)}>
       <span class="label">{t("Стратегия", "Strategy")}</span>
       <span class="mono name">{strategyName(ov.selected)}</span>
       <span class="count faint mono">{ov.strategies.length}</span>
@@ -93,11 +105,12 @@
         <div class="search">
           <Search size={14} />
           <!-- svelte-ignore a11y_autofocus -->
-          <input class="input" placeholder="ALT, FAKE TLS…" bind:value={q} autofocus />
+          <input class="input" placeholder="ALT, FAKE TLS…" aria-label={t("Поиск стратегии", "Search strategies")} bind:value={q} autofocus
+            onkeydown={(e) => e.key === "Escape" && ((open = false), (q = ""))} />
         </div>
-        <div class="rows">
+        <div class="rows" role="listbox" aria-label={t("Стратегии", "Strategies")}>
           {#each filtered as s (s.file)}
-            <button class="row" class:sel={s.file === ov.selected} onclick={() => pick(s.file)}>
+            <button class="row" role="option" aria-selected={s.file === ov.selected} class:sel={s.file === ov.selected} onclick={() => pick(s.file)}>
               <span class="mono">{s.name}</span>
               {#if s.file === ov.selected}<Check size={14} />{/if}
             </button>
@@ -181,6 +194,18 @@
     flex-direction: column;
     align-items: center;
     padding: 16px 18px 18px;
+  }
+  .why {
+    margin-top: 6px;
+    font-size: 11.5px;
+    color: var(--warn);
+    text-align: center;
+  }
+  .intro {
+    margin: 10px 0 0;
+    font-size: 12.5px;
+    line-height: 1.55;
+    align-self: stretch;
   }
   .prompt {
     align-self: flex-start;

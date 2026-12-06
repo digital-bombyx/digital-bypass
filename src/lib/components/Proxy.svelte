@@ -1,8 +1,10 @@
 <script lang="ts">
+  import LoadState from "./LoadState.svelte";
   import PowerButton from "./PowerButton.svelte";
   import { onMount } from "svelte";
   import { api, on, type ProxyConfig, type ProxyStatus } from "$lib/api";
   import { app, act, toast } from "$lib/state.svelte";
+  import NextStep from "./NextStep.svelte";
   import { t } from "$lib/i18n.svelte";
   import Segmented from "./Segmented.svelte";
   import Switch from "./Switch.svelte";
@@ -47,11 +49,13 @@
   let sub = $state<"main" | "autotune" | "rules" | "lan" | "log">("main");
   /** Включённое в «Дополнительно» (отличия от умолчаний). */
   const advCount = $derived(
-    (cfg.split !== "none" && cfg.oob ? 1 : 0) + (cfg.ipv6 ? 1 : 0) + (cfg.rcvbuf > 0 ? 1 : 0) + (!cfg.doh ? 1 : 0),
+    (cfg.split !== "none" && cfg.oob ? 1 : 0) + (cfg.split !== "none" && cfg.unit !== "records" ? 1 : 0) + (cfg.split !== "none" && !cfg.disorder ? 1 : 0) + (cfg.ipv6 ? 1 : 0) + (cfg.rcvbuf > 0 ? 1 : 0) + (!cfg.doh ? 1 : 0),
   );
   /** Записей в правилах (для значка на подвкладке). */
   const ruleCount = $derived(cfg.rules.skip.length + cfg.rules.block.length + (cfg.rules.worker?.length ?? 0) + (cfg.rules.scope === "listed" ? cfg.rules.bypass.length : 0));
 
+  /** Ошибка загрузки состояния: вкладка показывает её с кнопкой «Повторить», а не пустоту. */
+  let loadError = $state<string | null>(null);
   async function load() {
     try {
       st = await api.proxyStatus();
@@ -59,7 +63,9 @@
       ruleText = { bypass: toLines(cfg.rules.bypass), skip: toLines(cfg.rules.skip), block: toLines(cfg.rules.block) };
       positionsText = cfg.positions;
       lanIps = await api.lanAddresses().catch(() => []);
+      loadError = null;
     } catch (e) {
+      loadError = String(e);
       toast(String(e));
     }
   }
@@ -85,8 +91,19 @@
     const r = await act(() => api.proxyStop(), t("Прокси выключен", "Proxy is off"));
     if (r) st = r;
   }
+  const splitLabel = (v: string) =>
+    (
+      ({
+        sni: "SNI",
+        "first-byte": t("Первый байт", "First byte"),
+        chunk: t("Чанки", "Chunks"),
+        random: t("Случайно", "Random"),
+        custom: t("Свои", "Custom"),
+        none: t("Без нарезки", "None"),
+      }) as Record<string, string>
+    )[v] ?? v;
   function variantName(v: ProxyConfig["auto_chain"][number]) {
-    const split = ({ sni: "SNI", "first-byte": "First byte", chunk: "Chunks", random: "Random", custom: "Custom", none: "None" } as Record<string, string>)[v.split];
+    const split = splitLabel(v.split);
     return `${split} · ${v.unit === "tcp" ? "TCP" : v.unit === "mixed" ? "TLS±ver" : "TLS"}${v.disorder ? " · disorder" : ""}${v.oob ? " · OOB" : ""}`;
   }
 
@@ -136,10 +153,12 @@
       { id: "lan", label: "LAN", badge: cfg.lan ? "on" : null, title: t("Раздача в локальную сеть", "Share on the local network") },
       { id: "log", label: "Log", badge: cfg.log ? "on" : null, title: t("Журнал соединений", "Connection log") },
     ]} />
-  {#if sub === "main"}
+  {#if !st}
+    <LoadState error={loadError} onretry={load} />
+  {:else if sub === "main"}
     <section class="card block hero">
       <div class="prompt mono">{t("прокси-обходчик · без прав администратора и драйвера", "bypass proxy · no admin rights, no driver")}</div>
-      <PowerButton on={running} disabled={app.busy} onclick={running ? stop : start} />
+      <PowerButton name={t("прокси-обходчик", "the bypass proxy")} on={running} disabled={app.busy} onclick={running ? stop : start} />
       <div class="state-line mono">
         {#if app.busy}<span class="muted">{t("подождите…", "please wait…")}</span>{:else if running}<span class="on">● {addr}</span>{:else}<span class="faint">○ {t("выключен", "off")}</span>{/if}
       </div>
@@ -158,6 +177,14 @@
         {#if st.stats.last_error}
           <div class="err mono">{st.stats.last_error}</div>
         {/if}
+        {#if !cfg.system}
+          <NextStep text={t(
+            `Прокси работает, но Windows о нём не знает: браузер пойдёт мимо. Включите системный прокси или укажите в браузере ${addr}.`,
+            `The proxy runs, but Windows does not know about it: the browser bypasses it. Turn on the system proxy or set ${addr} in the browser.`,
+          )}>
+            <button class="btn sm primary" disabled={app.busy} onclick={() => change({ system: true })}>{t("Включить системный прокси", "Turn on the system proxy")}</button>
+          </NextStep>
+        {/if}
       {/if}
       <p class="muted text">
         {t(
@@ -173,6 +200,10 @@
           <div class="label">{t("нарезка", "split")}</div>
           <div class="hint faint mono">{splitHint}</div>
         </div>
+        <div class="inline">
+          {#if cfg.split === "chunk"}
+            <input class="input chunk" type="number" min="1" max="1024" title={t("Размер чанка, байт", "Chunk size, bytes")} aria-label={t("Размер чанка, байт", "Chunk size, bytes")} bind:value={cfg.chunk} onchange={() => change({ chunk: Number(cfg.chunk) })} disabled={app.busy} />
+          {/if}
         <Segmented
           small
           disabled={app.busy}
@@ -184,14 +215,8 @@
               change({ split: m, positions: "0+sm" });
             } else change({ split: m });
           }}
-          options={[
-            { value: "chunk", label: "Chunks" },
-            { value: "sni", label: "SNI" },
-            { value: "first-byte", label: "First byte" },
-            { value: "random", label: "Random" },
-            { value: "custom", label: "Custom" },
-            { value: "none", label: "None" },
-          ]} />
+          options={(["chunk", "sni", "first-byte", "random", "custom", "none"] as ProxyConfig["split"][]).map((value) => ({ value, label: splitLabel(value) }))} />
+        </div>
       </div>
       {#if cfg.split === "custom"}
         <div class="positions">
@@ -206,44 +231,6 @@
             <div class="faint">0+sm — {t("середина имени", "middle of the name")} · 1:3:5 — {t("позиции 1, 6, 11", "positions 1, 6, 11")} · -10 — {t("за 10 байт до конца", "10 bytes before the end")} · 2+se — {t("через 2 байта после имени", "2 bytes after the name")}</div>
           </div>
         </div>
-      {/if}
-      {#if cfg.split !== "none"}
-      <div class="opt joined">
-        <div>
-          <div class="label">{t("куски нарезки", "split pieces")}</div>
-          <div class="hint faint mono">
-            {cfg.unit === "records"
-              ? t("как уходят куски нарезки: каждый — отдельная TLS-запись", "how split pieces are sent: each is a separate TLS record")
-              : cfg.unit === "mixed"
-                ? t("как уходят куски нарезки: TLS-записи с разными версиями (первая 1.2, остальные 1.0)", "how split pieces are sent: TLS records with different versions (first 1.2, the rest 1.0)")
-                : t("как уходят куски нарезки: TCP-сегменты одной TLS-записи", "how split pieces are sent: TCP segments of one TLS record")}
-          </div>
-        </div>
-        <div class="inline">
-          {#if cfg.split === "chunk"}
-            <input class="input chunk" type="number" min="1" max="1024" title={t("Размер чанка, байт", "Chunk size, bytes")} bind:value={cfg.chunk} onchange={() => change({ chunk: Number(cfg.chunk) })} disabled={app.busy} />
-          {/if}
-          <Segmented
-            small
-            disabled={app.busy}
-            value={cfg.unit}
-            onchange={(m) => change({ unit: m })}
-            options={[
-              { value: "records", label: "TLS records" },
-              { value: "tcp", label: "TCP segments" },
-              { value: "mixed", label: "Mixed versions" },
-            ]} />
-        </div>
-      </div>
-      {/if}
-      {#if cfg.split !== "none"}
-      <div class="opt">
-        <div>
-          <div class="label">disorder</div>
-          <div class="hint faint mono">{t("первая часть с TTL=1 — поток приходит не по порядку", "first part with TTL=1 — out-of-order stream")}</div>
-        </div>
-        <Switch checked={cfg.disorder} disabled={app.busy} onchange={(v) => change({ disorder: v })} />
-      </div>
       {/if}
       <div class="opt">
         <div>
@@ -285,6 +272,41 @@
     </section>
 
     <More key="proxy.main" active={advCount}>
+      {#if cfg.split !== "none"}
+      <div class="opt">
+        <div>
+          <div class="label">{t("куски нарезки", "split pieces")}</div>
+          <div class="hint faint mono">
+            {cfg.unit === "records"
+              ? t("как уходят куски нарезки: каждый — отдельная TLS-запись", "how split pieces are sent: each is a separate TLS record")
+              : cfg.unit === "mixed"
+                ? t("как уходят куски нарезки: TLS-записи с разными версиями (первая 1.2, остальные 1.0)", "how split pieces are sent: TLS records with different versions (first 1.2, the rest 1.0)")
+                : t("как уходят куски нарезки: TCP-сегменты одной TLS-записи", "how split pieces are sent: TCP segments of one TLS record")}
+          </div>
+        </div>
+        <div class="inline">
+          <Segmented
+            small
+            disabled={app.busy}
+            value={cfg.unit}
+            onchange={(m) => change({ unit: m })}
+            options={[
+              { value: "records", label: t("TLS-записи", "TLS records") },
+              { value: "tcp", label: t("TCP-сегменты", "TCP segments") },
+              { value: "mixed", label: t("Разные версии", "Mixed versions") },
+            ]} />
+        </div>
+      </div>
+      {/if}
+      {#if cfg.split !== "none"}
+      <div class="opt">
+        <div>
+          <div class="label">disorder</div>
+          <div class="hint faint mono">{t("первая часть с TTL=1 — поток приходит не по порядку", "first part with TTL=1 — out-of-order stream")}</div>
+        </div>
+        <Switch checked={cfg.disorder} disabled={app.busy} onchange={(v) => change({ disorder: v })} />
+      </div>
+      {/if}
       {#if cfg.split !== "none"}
       <div class="opt">
         <div>
@@ -512,13 +534,6 @@
     border-top: 1px solid var(--border-soft);
   }
   /* Продолжение предыдущей строки (куски нарезки под нарезкой) — без черты. */
-  .opt.joined {
-    border-top: 0;
-    padding-top: 0;
-  }
-  .positions + .opt.joined {
-    padding-top: 12px;
-  }
   .port {
     width: 96px;
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoadState from "./LoadState.svelte";
   import { onMount } from "svelte";
   import { api, type HostEntry, type HostsStatus } from "$lib/api";
   import { app, act, toast } from "$lib/state.svelte";
@@ -14,6 +15,8 @@
 
   const key = (e: HostEntry) => `${e.ip} ${e.host}`;
 
+  /** Ошибка загрузки состояния: вкладка показывает её с кнопкой «Повторить», а не пустоту. */
+  let loadError = $state<string | null>(null);
   async function load() {
     try {
       st = await api.hostsStatus();
@@ -22,7 +25,9 @@
       // Блока ещё нет — по умолчанию отмечено всё.
       sel = new Set((st.block_present ? inBlock : all).map(key));
       custom = st.custom.map(({ ip, host }) => ({ ip, host }));
+      loadError = null;
     } catch (e) {
+      loadError = String(e);
       toast(String(e));
     }
   }
@@ -135,6 +140,8 @@
       <button class="btn danger" disabled={app.busy || !st.block_present || !app.ov?.admin} onclick={remove}>{t("Убрать блок", "Remove block")}</button>
       <button class="btn primary" disabled={app.busy || !app.ov?.admin} onclick={apply}>{t("Записать в hosts", "Write to hosts")}</button>
     </div>
+  {:else}
+    <LoadState error={loadError} onretry={load} />
   {/if}
 </div>
 

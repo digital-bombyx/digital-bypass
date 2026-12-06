@@ -24,6 +24,10 @@
   } = $props();
 
   let catalog = $state<SrvdpiStrategy[]>([]);
+  /** Кто сейчас пользуется общим winws2 — чтобы смена стратегии не была сюрпризом для другой вкладки. */
+  const users = $derived(
+    [view.config.xray && "Xray", view.config.tor && "Tor", view.config.tg && "Telegram"].filter((x): x is string => !!x),
+  );
   // Свой запуск или подбор, начатый до того, как вкладку открыли заново.
   let started = $state(false);
   const picking = $derived(started || (view.picking && view.pick_for === which));
@@ -108,14 +112,14 @@
             )
           : which === "xray"
           ? t(
-              "Отдельный winws2 только на адреса серверов Xray: фейковые пакеты и нарезка ClientHello, которых не умеет нарезка в xray. Для серверов, которые не отвечают даже с нарезкой. Остальной трафик не затрагивается.",
+              "Отдельный winws2 только на адреса серверов Xray: фейковые пакеты и нарезка ClientHello, которых не умеет своя нарезка Xray. Для серверов, которые не отвечают даже с нарезкой. Остальной трафик не затрагивается.",
               "A separate winws2 only on the Xray server addresses: fake packets and ClientHello splitting that xray's own splitting cannot do. For servers that stay silent even with splitting. Other traffic is untouched.",
             )
           : t(
               "Отдельный winws2 только на адреса мостов: фейковые пакеты и нарезка ClientHello. Работает для webtunnel и обычных мостов (у них TLS); obfs4, snowflake и meek не затрагивает.",
               "A separate winws2 only on the bridge addresses: fake packets and ClientHello splitting. Works for webtunnel and vanilla bridges (they use TLS); obfs4, snowflake and meek are left alone.",
             )}
-        {#if !view.admin}<span class="warn"> {t("Нужны права администратора.", "Administrator rights required.")}</span>{/if}
+        {#if !view.admin}<span class="warn"> {t("Нужны права администратора.", "Needs administrator rights.")}</span>{/if}
       </div>
     </div>
     <Switch checked={on} disabled={app.busy || picking || !view.admin} onchange={(v) => set({ [which]: v }, v ? t("zapret2 включён", "zapret2 is on") : t("zapret2 выключен", "zapret2 is off"))} />
@@ -139,6 +143,11 @@
   {#if catalog.find((s) => s.n === view.config.strategy)}
     <div class="hint faint mono">{catalog.find((s) => s.n === view.config.strategy)?.name}</div>
   {/if}
+  <!-- Стратегия одна на всех: winws2 общий для серверов Xray, мостов Tor и Worker'ов Telegram. -->
+  <div class="hint faint mono shared">
+    {t("Стратегия общая для Xray, Tor и Telegram: смена или подбор здесь меняют её и на других вкладках.", "The strategy is shared by Xray, Tor and Telegram: changing or picking it here changes it on the other tabs too.")}
+    {#if users.length}{t("Сейчас zapret2 включён для", "zapret2 is on now for")}: {users.join(", ")}.{/if}
+  </div>
 
   {#if view.running}
     <div class="hint mono state"><span class="ok">●</span> {t(`работает · стратегия #${view.strategy} · адресов: ${view.targets}`, `running · strategy #${view.strategy} · addresses: ${view.targets}`)}</div>
@@ -151,9 +160,9 @@
     <div class="pick mono">
       {#each rows as r (r.n)}
         <div class="prow" class:best={r.n === winner && !picking}>
-          <span class="pn">{r.n === 0 ? t("без обхода", "no bypass") : r.n === FRAG ? t("нарезка в xray", "splitting in xray") : r.n === PROXY ? t("через прокси-обходчик", "through the bypass proxy") : label(r.n)}</span>
+          <span class="pn">{r.n === 0 ? t("без обхода", "no bypass") : r.n === FRAG ? t("своя нарезка Xray", "Xray's own splitting") : r.n === PROXY ? t("через прокси-обходчик", "through the bypass proxy") : label(r.n)}</span>
           {#if r.error}<span class="bad" title={r.error}>{t("ошибка", "error")}</span>
-          {:else}<span>{r.alive}/{r.total}</span><span class="faint">{r.avg_ms != null ? `${r.avg_ms} ms` : "—"}</span>{/if}
+          {:else}<span>{r.alive}/{r.total}</span><span class="faint">{r.avg_ms != null ? `${r.avg_ms} ${t("мс", "ms")}` : "—"}</span>{/if}
         </div>
       {/each}
     </div>

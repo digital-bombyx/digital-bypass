@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, on, isTauri, type Status, type Modules } from "$lib/api";
-  import { app, refresh, toast, act } from "$lib/state.svelte";
+  import { app, refresh, toast, act, closeToast } from "$lib/state.svelte";
   import { t } from "$lib/i18n.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import Zapret2 from "$lib/components/Zapret2.svelte";
@@ -14,7 +14,8 @@
   import Telegram from "$lib/components/Telegram.svelte";
   import Tor from "$lib/components/Tor.svelte";
   import Xray from "$lib/components/Xray.svelte";
-  import { Power, Globe, Network, Settings2, ShieldAlert, Waypoints, Stethoscope, Send, Layers, Rocket, Bot, Info } from "@lucide/svelte";
+  import LoadState from "$lib/components/LoadState.svelte";
+  import { X, Power, Globe, Network, Settings2, ShieldAlert, Waypoints, Stethoscope, Send, Layers, Rocket, Bot, Info } from "@lucide/svelte";
 
   type Tab = "home" | "hosts" | "dns" | "proxy" | "telegram" | "tor" | "xray" | "diag" | "about" | "settings";
   let tab = $state<Tab>("home");
@@ -148,7 +149,7 @@
           </div>
         {/if}
         {@const st = modKey[tb.id] && mods ? mods[modKey[tb.id]!] : "off"}
-        <button class:active={tab === tb.id} onclick={() => (tab = tb.id)} title={tb.hint() + (stateText(st) ? ` — ${stateText(st)}` : "")}>
+        <button class:active={tab === tb.id} aria-current={tab === tb.id ? "page" : undefined} onclick={() => (tab = tb.id)} title={tb.hint() + (stateText(st) ? ` — ${stateText(st)}` : "")}>
           <tb.icon size={14} />
           <span class="mono">{tb.label()}</span>
           {#if st !== "off"}<i class="dot {st}" aria-label={stateText(st)}></i>{/if}
@@ -176,14 +177,39 @@
       {:else}<Settings />{/if}
     </div></main>
     </div>
+  {:else}
+    <!-- Состояние ещё не пришло или запрос упал: не пустое окно, а загрузка или ошибка с повтором. -->
+    <main class="content"><div class="page"><LoadState error={app.ovError} onretry={refresh} /></div></main>
   {/if}
 
   {#if app.toast}
-    <div class="toast mono {app.toast.kind}" role="status">{app.toast.text}</div>
+    <div class="toast mono {app.toast.kind}" role={app.toast.kind === "error" ? "alert" : "status"}>
+      <span class="ttext">{app.toast.text}</span>
+      {#if app.toast.kind === "error"}
+        <button class="tclose" onclick={closeToast} aria-label={t("Закрыть", "Close")} title={t("Закрыть", "Close")}><X size={12} /></button>
+      {/if}
+    </div>
   {/if}
 </div>
 
 <style>
+  .ttext {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .tclose {
+    flex: none;
+    display: inline-grid;
+    padding: 2px;
+    border: 0;
+    background: none;
+    color: inherit;
+    opacity: 0.7;
+    cursor: pointer;
+  }
+  .tclose:hover {
+    opacity: 1;
+  }
   .shell {
     height: 100vh;
     display: flex;
@@ -397,6 +423,9 @@
     font-size: 12.5px;
   }
   .toast {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
     position: fixed;
     left: 50%;
     bottom: 16px;

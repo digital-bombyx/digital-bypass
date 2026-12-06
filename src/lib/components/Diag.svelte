@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type DiagReport, type Probe, type Verdict } from "$lib/api";
-  import { toast } from "$lib/state.svelte";
+  import { app, act, toast } from "$lib/state.svelte";
   import { t } from "$lib/i18n.svelte";
   import { Search, Loader } from "@lucide/svelte";
   import Segmented from "./Segmented.svelte";
@@ -14,6 +14,8 @@
   let domain = $state("");
   let busy = $state(false);
   let report = $state<DiagReport | null>(null);
+  /** Домен последней проверки, без схемы и пути: его кнопки ниже отправляют в списки Xray, Tor или «не резать». */
+  let checked = $state("");
 
   // Макет в браузере: `?check=youtube.com` сразу проверяет сайт (для скриншотов).
   if (!("__TAURI_INTERNALS__" in window)) {
@@ -25,6 +27,7 @@
     if (!domain.trim() || busy) return;
     busy = true;
     report = null;
+    checked = domain.trim().replace(/^[a-z]+:\/\//i, "").split(/[/?#:]/)[0].toLowerCase();
     try {
       report = await api.diagRun(domain);
     } catch (e) {
@@ -34,7 +37,31 @@
     }
   }
 
-  const verdicts: Record<Verdict, { cls: string; title: () => string; text: () => string; tabs: [string, () => string][] }> = {
+  /** Добавить проверенный сайт в список Xray или Tor и открыть ту вкладку: там видно, что ещё включить. */
+  async function routeVia(via: "xray" | "tor") {
+    const site = checked;
+    if (!site) return;
+    const name = via === "xray" ? "Xray" : "Tor";
+    const r = await act(async () => {
+      const cur = via === "xray" ? (await api.xrayStatus()).domains : (await api.torStatus()).domains;
+      if (cur.includes(site)) return true;
+      return via === "xray" ? api.xraySetDomains([...cur, site]) : api.torSetDomains([...cur, site]);
+    }, t(`${site} — в списке ${name}`, `${site} is in the ${name} list`));
+    if (r !== undefined) go(via);
+  }
+  /** Прокси ломает сайт: добавить его в «не резать». */
+  async function skipSite() {
+    const site = checked;
+    if (!site) return;
+    await act(async () => {
+      const c = (await api.proxyStatus()).config;
+      if (c.rules.skip.includes(site)) return true;
+      return api.proxySetConfig({ ...c, rules: { ...c.rules, skip: [...c.rules.skip, site] } });
+    }, t(`${site} — в «не резать»`, `${site} is in “don't split”`));
+  }
+
+  // route: показать кнопки «пустить сайт через Xray / Tor» — нарезка тут не поможет, нужен туннель.
+  const verdicts: Record<Verdict, { cls: string; title: () => string; text: () => string; tabs: [string, () => string][]; route?: boolean }> = {
     ok: {
       cls: "ok",
       title: () => t("Открывается", "Reachable"),
@@ -56,8 +83,9 @@
     ip: {
       cls: "bad",
       title: () => t("Блокировка по IP", "IP blocking"),
-      text: () => t("Ни к одному адресу сайта не подключиться. Обход DPI и смена DNS тут не помогут — нужен VPN.", "No address of the site accepts connections. DPI bypass and DNS will not help — a VPN is needed."),
+      text: () => t("Ни к одному адресу сайта не подключиться. Обход DPI и смена DNS тут не помогут — нужен туннель: свой сервер Xray или Tor.", "No address of the site accepts connections. DPI bypass and DNS will not help — a tunnel is needed: your own Xray server or Tor."),
       tabs: [],
+      route: true,
     },
     dest_net: {
       cls: "bad",
@@ -68,6 +96,7 @@
           "The address is cut, not the site name: TLS to it fails with any name (while this name passes on another address), or the transfer stalls after ~16–33 KB without a reset. Since 2025 foreign hostings are restricted this way by destination network (Hetzner, OVH, DigitalOcean, Vultr, Scaleway, etc.). zapret2 and proxy splitting won't help — a VPN over UDP or a server in another network will.",
         ),
       tabs: [],
+      route: true,
     },
     no_domain: {
       cls: "bad",
@@ -152,7 +181,8 @@
             <li class:good={x.split_ok}>{x.split_ok ? t("С нарезкой ClientHello открывается — подойдёт прокси.", "Opens with a split ClientHello — the proxy will do.") : t("С нарезкой ClientHello тоже не открывается.", "Doesn't open with a split ClientHello either.")}</li>
           {/if}
           {#if x.small_buf_ok !== null}
-            <li class:good={x.small_buf_ok}>{x.small_buf_ok ? t("С маленьким буфером приёма открывается — включите его в настройках прокси.", "Opens with a small receive buffer — enable it in the proxy settings.") : t("Маленький буфер приёма не помог.", "A small receive buffer didn't help.")}</li>
+            <li class:good={x.small_buf_ok}>{x.small_buf_ok ? t("С маленьким буфером приёма открывается — включите его в настройках прокси.", "Opens with a small receive buffer — enable it in the proxy settings.") : t("Маленький буфер приёма не помог.", "A small receive buffer didn't help.")}
+              {#if x.small_buf_ok}<button class="btn sm inl" onclick={() => go("proxy")}>{t("к прокси", "go to proxy")}</button>{/if}</li>
           {/if}
           {#if x.ip_clean !== null}
             <li>{x.ip_clean ? t(`Адрес ${x.ip} с другим именем отвечает — режут именно имя сайта.`, `Address ${x.ip} answers with another name — it's the site name that is cut.`) : t(`Адрес ${x.ip} режется и с другим именем — частичная блокировка по IP.`, `Address ${x.ip} is cut with another name too — partial IP block.`)}</li>
@@ -181,12 +211,13 @@
             {t("Через прокси-обходчик сайт открывается — прокси это исправляет (браузер должен ходить через прокси).", "Through the bypass proxy the site opens — the proxy fixes it (the browser must use the proxy).")}
           {:else if dOk && !pOk}
             {t("Напрямую открывается, а через прокси — нет: прокси ломает сайт. Добавьте его в «не резать».", "Opens directly but not through the proxy: the proxy breaks it. Add it to “don't split”.")}
+            {#if checked}<button class="btn sm inl" disabled={app.busy} onclick={skipSite}>{t("В «не резать»", "To “don't split”")}</button>{/if}
           {:else if pOk}
             {t("Через прокси-обходчик тоже открывается.", "Opens through the bypass proxy too.")}
           {:else}
             {t("Через прокси-обходчик тоже не открывается.", "Does not open through the bypass proxy either.")}
           {/if}
-          <span class="faint mono">({probeText(report.via_proxy.result)}{report.via_proxy.ms !== null ? ` · ${report.via_proxy.ms} ms` : ""})</span>
+          <span class="faint mono">({probeText(report.via_proxy.result)}{report.via_proxy.ms !== null ? ` · ${report.via_proxy.ms} ${t("мс", "ms")}` : ""})</span>
         </div>
       {/if}
       {#if report.checks.some((c) => c.unstable)}
@@ -197,6 +228,12 @@
           {#each v.tabs as [id, label] (id)}
             <button class="btn sm" onclick={() => go(id)}>{label()}</button>
           {/each}
+        </div>
+      {/if}
+      {#if checked && (v.route || (report.verdict === "dpi" && report.stage === "response"))}
+        <div class="go">
+          <button class="btn sm" disabled={app.busy} onclick={() => routeVia("xray")}>{t(`Пустить ${checked} через Xray`, `Route ${checked} via Xray`)}</button>
+          <button class="btn sm" disabled={app.busy} onclick={() => routeVia("tor")}>{t(`Пустить ${checked} через Tor`, `Route ${checked} via Tor`)}</button>
         </div>
       {/if}
     </section>
@@ -223,7 +260,7 @@
           <div class="chk mono" title={c.detail ?? ""}>
             <span class="ip">{c.ip}</span>
             <span class="src faint">{srcText(c.source)}</span>
-            <span class="chip {probeCls(c.result)}">{probeText(c.result)}{c.ms !== null ? ` · ${c.ms} ms` : ""}</span>
+            <span class="chip {probeCls(c.result)}">{probeText(c.result)}{c.ms !== null ? ` · ${c.ms} ${t("мс", "ms")}` : ""}</span>
             {#if c.stage}<span class="faint">{c.stage === "request" ? t("на запросе", "on request") : t("на ответе", "on reply")}</span>{/if}
             {#if c.unstable}<span class="chip">{t("нестабильно", "unstable")}</span>{/if}
           </div>
@@ -255,7 +292,7 @@
     font-size: 12.5px;
   }
   .facts li.good {
-    color: var(--green, #4ade80);
+    color: var(--sage);
   }
   .block {
     padding: 12px 14px;
@@ -309,8 +346,13 @@
   }
   .go {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     margin-top: 2px;
+  }
+  .inl {
+    margin-left: 6px;
+    vertical-align: middle;
   }
   .kv {
     display: grid;

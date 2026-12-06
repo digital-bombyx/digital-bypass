@@ -1,5 +1,6 @@
 <script lang="ts">
   import PowerButton from "./PowerButton.svelte";
+  import LoadState from "./LoadState.svelte";
   import Segmented from "./Segmented.svelte";
   import Switch from "./Switch.svelte";
   import SubTabs from "./SubTabs.svelte";
@@ -7,7 +8,8 @@
   import More from "./More.svelte";
   import { onMount } from "svelte";
   import { api, on, type TorConfig, type TorStatus, type TorTransport, type TorScope, type BridgeReport, type BridgeProgress } from "$lib/api";
-  import { app, act, toast } from "$lib/state.svelte";
+  import { app, act, toast, startBypassProxy } from "$lib/state.svelte";
+  import NextStep from "./NextStep.svelte";
   import { t } from "$lib/i18n.svelte";
   import { Copy, RefreshCw, Search, Square, Globe, ScrollText, TriangleAlert, ListPlus, MonitorCog } from "@lucide/svelte";
 
@@ -39,10 +41,14 @@
     domainsText = lines(r.domains);
     portText = String(r.config.socks_port);
   }
+  /** Ошибка загрузки состояния: вкладка показывает её с кнопкой «Повторить», а не пустоту. */
+  let loadError = $state<string | null>(null);
   async function load() {
     try {
       sync(await api.torStatus());
+      loadError = null;
     } catch (e) {
+      loadError = String(e);
       toast(String(e));
     }
   }
@@ -127,6 +133,9 @@
     const r = await act(() => api.torSetDomains(fromWords(domainsText), scope));
     if (r) sync(r);
   }
+  async function proxyOn() {
+    if (await startBypassProxy()) await load();
+  }
   async function setSystem(on: boolean) {
     const r = await act(
       () => api.torSystemProxy(on),
@@ -155,7 +164,7 @@
   const transports: { value: TorTransport; label: () => string; hint: () => string }[] = [
     { value: "auto", label: () => t("Авто", "Auto"), hint: () => t("по очереди: свои и найденные мосты → встроенные obfs4 → snowflake → meek; ступень меняется, если подключение стоит 90 с", "in turn: own and found bridges → built-in obfs4 → snowflake → meek; moves on if connecting stalls for 90 s") },
     { value: "obfs4", label: () => "obfs4", hint: () => t("свои и найденные obfs4, затем встроенные (встроенные в России почти все заблокированы)", "own and found obfs4, then built-in ones (built-in ones are mostly blocked in Russia)") },
-    { value: "webtunnel", label: () => "webtunnel", hint: () => t("выглядит как обычный HTTPS-сайт; нужны найденные или свои мосты. Если провайдер глушит его TLS — включите «мосты через прокси-обходчик»", "looks like a regular HTTPS site; needs found or own bridges. If your ISP chokes its TLS, turn on “bridges through the bypass proxy”") },
+    { value: "webtunnel", label: () => "webtunnel", hint: () => t("выглядит как обычный HTTPS-сайт; нужны найденные или свои мосты. Если провайдер глушит его TLS — включите «мосты через прокси-обходчик» (в «дополнительно» ниже; прокси-обходчик тоже должен работать)", "looks like a regular HTTPS site; needs found or own bridges. If your ISP chokes its TLS, turn on “bridges through the bypass proxy” (under “more” below; the bypass proxy must be running too)") },
     { value: "snowflake", label: () => "snowflake", hint: () => t("через волонтёрские прокси по WebRTC: медленнее, но мосты не кончаются", "through volunteer WebRTC proxies: slower, but bridges never run out") },
     { value: "meek", label: () => "meek", hint: () => t("через CDN (domain fronting): медленно, запасной вариант", "through a CDN (domain fronting): slow, a last resort") },
     { value: "custom", label: () => t("Свои", "Own"), hint: () => t("только ваши мосты: bridges.torproject.org, @GetBridgesBot в Telegram или bridges@torproject.org", "only your bridges: bridges.torproject.org, @GetBridgesBot on Telegram or bridges@torproject.org") },
@@ -190,7 +199,7 @@
     {#if sub === "connect"}
     <section class="card block hero">
       <div class="prompt mono">{t("tor · обход блокировок по IP и геоограничений, .onion", "tor · bypass of IP blocks and geo-restrictions, .onion")}</div>
-      <PowerButton on={running} disabled={app.busy || !st.available} onclick={toggle} />
+      <PowerButton name="Tor" on={running} disabled={app.busy || !st.available} onclick={toggle} />
       <div class="state-line mono">
         {#if app.busy}<span class="muted">{t("подождите…", "please wait…")}</span>
         {:else if ready}<span class="on">● SOCKS5 127.0.0.1:{run.socks_port}</span>
@@ -210,14 +219,30 @@
             <button class="btn sm" onclick={() => copy(`127.0.0.1:${run.socks_port}`, t("Адрес скопирован", "Address copied"))}><Copy size={12} /> SOCKS5</button>
             <button class="btn sm" disabled={app.busy} onclick={newIdentity}><RefreshCw size={12} /> {t("Новая личность", "New identity")}</button>
           </div>
+          {#if !st.proxy_system}
+            <NextStep text={t(
+              "Tor подключён, но браузер пока ходит мимо него. Включите системный прокси — сайты из списка и .onion пойдут через Tor. Или укажите в программе SOCKS5 выше.",
+              "Tor is connected, but the browser still bypasses it. Turn on the system proxy and the listed sites and .onion will go through Tor. Or set the SOCKS5 address above in a program.",
+            )}>
+              <button class="btn sm primary" disabled={app.busy} onclick={() => setSystem(true)}><MonitorCog size={12} /> {t("Включить системный прокси", "Turn on the system proxy")}</button>
+              <button class="btn sm" onclick={() => (sub = "routing")}><Globe size={12} /> {t("Выбрать сайты", "Choose sites")}</button>
+            </NextStep>
+          {:else if st.tor_scope === "list" && !st.domains.length}
+            <NextStep text={t(
+              "Список сайтов пуст: через Tor сейчас идут только адреса .onion. Добавьте сайты или выберите режим «Списки zapret» либо «Весь трафик».",
+              "The site list is empty: only .onion addresses go through Tor now. Add sites or pick the “zapret lists” or “All traffic” mode.",
+            )}>
+              <button class="btn sm primary" onclick={() => (sub = "routing")}><Globe size={12} /> {t("Выбрать сайты", "Choose sites")}</button>
+            </NextStep>
+          {/if}
         {/if}
       {:else if run.error}
         <div class="err mono">{run.error}</div>
       {/if}
       <p class="muted text">
         {t(
-          "Tor открывает то, что не берут zapret и нарезка: сайты, заблокированные по IP, геоограничения и адреса .onion. Сайты из списка ниже прокси-обходчик отправит через Tor, остальное пойдёт как обычно. Любая программа может подключиться к Tor напрямую по SOCKS5.",
-          "Tor opens what zapret and splitting cannot: IP-blocked sites, geo-restrictions and .onion addresses. The bypass proxy sends the sites listed below through Tor, everything else goes as usual. Any program can connect to Tor directly over SOCKS5.",
+          "Tor открывает то, что не берут zapret и нарезка: сайты, заблокированные по IP, геоограничения и адреса .onion. Сайты из списка на вкладке Routing прокси-обходчик отправит через Tor, остальное пойдёт как обычно. Любая программа может подключиться к Tor напрямую по SOCKS5.",
+          "Tor opens what zapret and splitting cannot: IP-blocked sites, geo-restrictions and .onion addresses. The bypass proxy sends the sites listed on the Routing tab through Tor, everything else goes as usual. Any program can connect to Tor directly over SOCKS5.",
         )}
       </p>
     </section>
@@ -238,7 +263,8 @@
                 "tor ходит к мостам через наш прокси (Socks5Proxy), а тот режет ClientHello — для webtunnel, если провайдер глушит его TLS. Прокси должен быть включён; snowflake и meek так не ходят.",
                 "tor reaches bridges through our proxy (Socks5Proxy), which splits the ClientHello — for webtunnel if your ISP chokes its TLS. The proxy must be on; snowflake and meek do not go this way.",
               )}
-              {#if cfg.via_proxy && !st.proxy_running}<span class="warn"> {t("Прокси сейчас выключен.", "The proxy is off now.")}</span>{/if}
+              {#if cfg.via_proxy && !st.proxy_running}<span class="warn"> {t("Прокси-обходчик выключен — Tor не подключится к мостам.", "The bypass proxy is off — Tor will not reach the bridges.")}</span>
+                <button class="btn sm inl" disabled={app.busy} onclick={proxyOn}>{t("Включить прокси", "Turn on the proxy")}</button>{/if}
             </div>
           </div>
           <Switch checked={cfg.via_proxy} disabled={app.busy} onchange={(v) => save({ via_proxy: v })} />
@@ -280,8 +306,8 @@
           <div class="label"><Search size={11} /> {t("поиск мостов", "bridge search")}</div>
           <div class="hint faint mono">
             {t(
-              "мосты из API Tor Project и четырёх сборщиков BridgeDB, без повторов → проверка адресов → рукопожатие через lyrebird до ответа реле Tor. Найденные сохраняются и идут первыми. Заодно обновляются настройки Snowflake.",
-              "bridges from the Tor Project API and four BridgeDB collectors, deduplicated → address check → handshake through lyrebird up to the Tor relay's reply. Found bridges are saved and go first. Snowflake settings are refreshed too.",
+              "Собирает свежие мосты из Tor Project и BridgeDB и оставляет только те, что отвечают как настоящее реле Tor. Найденные сохраняются, и Tor пробует их первыми. Заодно обновляются настройки Snowflake.",
+              "Collects fresh bridges from Tor Project and BridgeDB and keeps only those that answer like a real Tor relay. Found bridges are saved, and Tor tries them first. Snowflake settings are refreshed too.",
             )}
           </div>
         </div>
@@ -314,7 +340,7 @@
                 <span class="chip">{f.transport}</span>
                 <span class="ln" title={f.line}>{short(f.line)}</span>
                 {#if f.zapret}<span class="chip amber" title={t("отвечает только через zapret2 — он включён для мостов", "answers only through zapret2 — it is on for bridges")}>zapret2 #{f.zapret}</span>{/if}
-                <span class="ms">{f.ms} ms</span>
+                <span class="ms">{f.ms} {t("мс", "ms")}</span>
                 <button class="btn sm ghost" title={t("Скопировать строку", "Copy line")} onclick={() => copy(f.line, t("Мост скопирован", "Bridge copied"))}><Copy size={12} /></button>
               </div>
             {/each}
@@ -323,7 +349,8 @@
             <button class="btn sm" onclick={() => copy(report!.found.map((f) => f.line).join("\n"), t(`Скопировано мостов: ${report!.found.length}`, `Bridges copied: ${report!.found.length}`))}><Copy size={12} /> {t("Скопировать все", "Copy all")}</button>
             <button class="btn sm" disabled={app.busy} onclick={toOwn}><ListPlus size={12} /> {t("В свои мосты", "To own bridges")}</button>
             <span class="grow"></span>
-            {#if running}<button class="btn sm" disabled={app.busy} onclick={reconnect}>{t("Переподключить с найденными", "Reconnect with found bridges")}</button>{/if}
+            {#if running}<button class="btn sm" disabled={app.busy} onclick={reconnect}>{t("Переподключить с найденными", "Reconnect with found bridges")}</button>
+            {:else}<button class="btn sm primary" disabled={app.busy || !st.available} onclick={toggle}>{t("Подключить Tor с найденными", "Connect Tor with found bridges")}</button>{/if}
           </div>
         {/if}
       {/if}
@@ -340,7 +367,7 @@
             )}{st.proxy_port}).
           </div>
         </div>
-        {#if st.proxy_running}<span class="chip sage">{t("прокси включён", "proxy on")}</span>{:else}<span class="chip">{t("прокси выключен", "proxy off")}</span>{/if}
+        {#if st.proxy_running}<span class="chip sage">{t("прокси включён", "proxy on")}</span>{:else}<button class="btn sm" disabled={app.busy} onclick={proxyOn} title={t("Без прокси-обходчика сайты из списка не пойдут через Tor", "Without the bypass proxy the listed sites will not go through Tor")}>{t("Включить прокси", "Turn on the proxy")}</button>{/if}
       </div>
       <Segmented small options={scopes.map((x) => ({ value: x.value, label: x.label() }))} value={st.tor_scope} disabled={app.busy} onchange={setScope} />
       <div class="hint faint mono">{scopes.find((x) => x.value === st!.tor_scope)?.hint()}</div>
@@ -350,8 +377,8 @@
             <div class="label">{t("российские сайты — напрямую", "russian sites — direct")}</div>
             <div class="hint faint mono">
               {t(
-                "geoip:ru, geosite:category-ru и зоны .ru/.su/.рф идут мимо Tor: банки, Госуслуги и маркетплейсы не пускают выходы Tor, а Tor им и не нужен. Сайты из своего списка выше всё равно идут через Tor.",
-                "geoip:ru, geosite:category-ru and the .ru/.su/.рф zones bypass Tor: banks, Gosuslugi and marketplaces block Tor exits, and they do not need Tor anyway. Sites from your own list above still go through Tor.",
+                "geoip:ru, geosite:category-ru и зоны .ru/.su/.рф идут мимо Tor: банки, Госуслуги и маркетплейсы не пускают выходы Tor, а Tor им и не нужен. Сайты из своего списка ниже всё равно идут через Tor.",
+                "geoip:ru, geosite:category-ru and the .ru/.su/.рф zones bypass Tor: banks, Gosuslugi and marketplaces block Tor exits, and they do not need Tor anyway. Sites from your own list below still go through Tor.",
               )}
               {#if !st.geo_ready}<span class="warn"> {t("Базы geoip/geosite не найдены — действуют только зоны .ru/.su/.рф.", "geoip/geosite bases not found — only the .ru/.su/.рф zones apply.")}</span>{/if}
             </div>
@@ -379,6 +406,8 @@
       </div>
     </section>
     {/if}
+  {:else}
+    <LoadState error={loadError} onretry={load} />
   {/if}
 </div>
 
@@ -483,6 +512,10 @@
     color: var(--danger-text);
     word-break: break-all;
     align-self: stretch;
+  }
+  .inl {
+    margin-left: 6px;
+    vertical-align: middle;
   }
   .actions {
     display: flex;

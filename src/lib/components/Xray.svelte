@@ -1,5 +1,6 @@
 <script lang="ts">
   import PowerButton from "./PowerButton.svelte";
+  import LoadState from "./LoadState.svelte";
   import Segmented from "./Segmented.svelte";
   import Switch from "./Switch.svelte";
   import SubTabs from "./SubTabs.svelte";
@@ -8,7 +9,8 @@
   import { XRAY_CATALOG, type CatalogSub } from "$lib/xrayCatalog";
   import { onMount } from "svelte";
   import { api, on, type XrayStatus, type XrayRouting, type TorScope } from "$lib/api";
-  import { app, act, toast } from "$lib/state.svelte";
+  import { app, act, toast, startBypassProxy } from "$lib/state.svelte";
+  import NextStep from "./NextStep.svelte";
   import { t, locale } from "$lib/i18n.svelte";
   import { Copy, Plus, RefreshCw, Trash2, Gauge, Route, Globe, MonitorCog, ScrollText, Link, Download, Square, Network } from "@lucide/svelte";
 
@@ -37,10 +39,14 @@
     portText = String(r.port);
     domainsText = lines(r.domains);
   }
+  /** Ошибка загрузки состояния: вкладка показывает её с кнопкой «Повторить», а не пустоту. */
+  let loadError = $state<string | null>(null);
   async function load() {
     try {
       sync(await api.xrayStatus());
+      loadError = null;
     } catch (e) {
+      loadError = String(e);
       toast(String(e));
     }
   }
@@ -91,8 +97,10 @@
       sync(r.status);
       addText = "";
       const skipped = r.errors.length ? t(` · пропущено: ${r.errors.length}`, ` · skipped: ${r.errors.length}`) : "";
-      toast(t(`Добавлено серверов: ${r.added}`, `Servers added: ${r.added}`) + skipped, "ok");
-      if (r.errors.length) toast(r.errors.slice(0, 3).join("\n"));
+      // Один тост: при пропусках — ошибкой и с причинами, иначе второй тост перетёр бы первый.
+      const added = t(`Добавлено серверов: ${r.added}`, `Servers added: ${r.added}`) + skipped;
+      if (r.errors.length) toast(added + "\n" + r.errors.slice(0, 3).join("\n"));
+      else toast(added, "ok");
     } catch (e) {
       toast(String(e));
     }
@@ -171,6 +179,9 @@
     const r = await act(() => api.xraySetDomains(fromWords(domainsText), scope), scope ? undefined : t("Список сохранён", "List saved"));
     if (r) sync(r);
   }
+  async function proxyOn() {
+    if (await startBypassProxy()) await load();
+  }
   async function setSystem(on: boolean) {
     const r = await act(() => api.torSystemProxy(on), on ? t("Прокси-обходчик прописан системным прокси", "The bypass proxy is now the system proxy") : t("Системный прокси снят", "System proxy removed"));
     if (r) await load();
@@ -199,7 +210,7 @@
     const z = pinged ? (ps.find((p) => p.zapret && !p.revived)?.zapret ?? null) : st.srvdpi.config.xray ? st.srvdpi.config.strategy : null;
     const out: { k: string; label: string; cls: string; title: string }[] = [];
     if (proxy) out.push({ k: "proxy", label: t("прокси-обходчик", "bypass proxy"), cls: "sage", title: t("Xray ходит к серверам через прокси-обходчик", "Xray reaches servers through the bypass proxy") });
-    if (frag) out.push({ k: "frag", label: t("нарезка в xray", "splitting in xray"), cls: "", title: "finalmask fragment" });
+    if (frag) out.push({ k: "frag", label: t("своя нарезка Xray", "Xray's own splitting"), cls: "", title: "finalmask fragment" });
     if (z) out.push({ k: "z", label: `zapret2 #${z}`, cls: "amber", title: t("свой winws2 на адреса серверов", "a separate winws2 on the server addresses") });
     return out;
   });
@@ -228,7 +239,7 @@
     {#if sub === "servers"}
     <section class="card block hero">
       <div class="prompt mono">{t("xray · свои серверы VLESS, VMess, Trojan, Shadowsocks", "xray · your own VLESS, VMess, Trojan, Shadowsocks servers")}</div>
-      <PowerButton on={running} disabled={app.busy || !st.available || !st.servers.length} onclick={toggle} />
+      <PowerButton name="Xray" on={running} disabled={app.busy || !st.available || !st.servers.length} onclick={toggle} />
       <div class="state-line mono">
         {#if app.busy}<span class="muted">{t("подождите…", "please wait…")}</span>
         {:else if running}<span class="on">● {st.status.tun ? "TUN · " : ""}SOCKS5/HTTP 127.0.0.1:{st.status.port}</span>
@@ -238,9 +249,29 @@
       {#if running}
         <div class="stats mono">
           <span>{t("сервер", "server")}: <b>{st.status.server}</b></span>
-          <span>{st.routing.ru_direct ? t("RU — напрямую", "RU — direct") : t("всё через сервер", "all through the server")}</span>
+          {#if st.status.tun}
+            <span>{st.routing.ru_direct ? t("весь ПК, RU — напрямую", "whole PC, RU direct") : t("весь ПК через сервер", "whole PC through the server")}</span>
+          {:else}
+            <span>{t("прокси-обходчик", "bypass proxy")}: {scopes.find((x) => x.value === st!.scope)?.label()}</span>
+          {/if}
         </div>
         <div class="actions"><button class="btn sm" onclick={() => copy(`127.0.0.1:${st!.status.port}`, t("Адрес скопирован", "Address copied"))}><Copy size={12} /> SOCKS5/HTTP</button></div>
+        {#if !st.status.tun && !st.proxy_system}
+          <NextStep text={t(
+            "Xray включён, но браузер пока ходит мимо него. Включите системный прокси — сайты из списка пойдут через Xray. Или укажите в программе адрес SOCKS5/HTTP выше, или включите режим TUN для всего ПК.",
+            "Xray is on, but the browser still bypasses it. Turn on the system proxy and the listed sites will go through Xray. Or set the SOCKS5/HTTP address above in a program, or turn on TUN mode for the whole PC.",
+          )}>
+            <button class="btn sm primary" disabled={app.busy} onclick={() => setSystem(true)}><MonitorCog size={12} /> {t("Включить системный прокси", "Turn on the system proxy")}</button>
+            <button class="btn sm" onclick={() => (sub = "routing")}><Globe size={12} /> {t("Выбрать сайты", "Choose sites")}</button>
+          </NextStep>
+        {:else if !st.status.tun && st.scope === "list" && !st.domains.length}
+          <NextStep text={t(
+            "Список сайтов пуст: через Xray сейчас ничего не идёт. Добавьте сайты или выберите режим «Списки zapret» либо «Весь трафик».",
+            "The site list is empty: nothing goes through Xray now. Add sites or pick the “zapret lists” or “All traffic” mode.",
+          )}>
+            <button class="btn sm primary" onclick={() => (sub = "routing")}><Globe size={12} /> {t("Выбрать сайты", "Choose sites")}</button>
+          </NextStep>
+        {/if}
       {/if}
       {#if st.status.error}<div class="err mono">{st.status.error}</div>{/if}
     </section>
@@ -348,10 +379,10 @@
                 <span class="nm">{s.name}</span>
                 <span class="chip">{s.transport}</span>
                 {#if s.unusable}<span class="chip amber" title={s.unusable}>{t("пропущен", "skipped")}</span>{/if}
-                {#if sp}<span class="ms {speedClass(sp.mbps)}" title={sp.error ?? ""}>{sp.mbps != null ? `${sp.mbps} Mbps` : "—"}</span>
+                {#if sp}<span class="ms {speedClass(sp.mbps)}" title={sp.error ?? ""}>{sp.mbps != null ? `${sp.mbps} ${t("Мбит/с", "Mbps")}` : "—"}</span>
                 {:else if speedRun && p?.ms != null}<span class="ms faint">…</span>{/if}
                 {#if p?.revived}<span class="chip amber" title={t(`отвечает только через zapret2 (стратегия #${p.zapret}) — он включён для Xray`, `answers only through zapret2 (strategy #${p.zapret}) — it is on for Xray`)}>zapret2</span>{/if}
-                {#if p}<span class="ms {pingClass(p.ms)}">{p.ms != null ? `${p.ms} ms` : "—"}</span>{/if}
+                {#if p}<span class="ms {pingClass(p.ms)}">{p.ms != null ? `${p.ms} ${t("мс", "ms")}` : "—"}</span>{/if}
               </button>
               {#if !s.sub}<button class="btn sm ghost" title={t("Удалить", "Remove")} disabled={app.busy} onclick={() => removeServer(s.id)}><Trash2 size={12} /></button>{/if}
             </div>
@@ -395,7 +426,7 @@
           <div class="label"><Globe size={11} /> {t("сайты через xray", "sites through xray")}</div>
           <div class="hint faint mono">{t("прокси-обходчик отправит эти домены через Xray, пока он включён. Браузер должен ходить через прокси-обходчик (127.0.0.1:", "the bypass proxy sends these domains through Xray while it is on. The browser must use the bypass proxy (127.0.0.1:")}{st.proxy_port}).</div>
         </div>
-        {#if st.proxy_running}<span class="chip sage">{t("прокси включён", "proxy on")}</span>{:else}<span class="chip">{t("прокси выключен", "proxy off")}</span>{/if}
+        {#if st.proxy_running}<span class="chip sage">{t("прокси включён", "proxy on")}</span>{:else}<button class="btn sm" disabled={app.busy} onclick={proxyOn} title={t("Без прокси-обходчика сайты из списка не пойдут через Xray", "Without the bypass proxy the listed sites will not go through Xray")}>{t("Включить прокси", "Turn on the proxy")}</button>{/if}
       </div>
       <Segmented small options={scopes.map((x) => ({ value: x.value, label: x.label() }))} value={st.scope} disabled={app.busy} onchange={(v) => saveDomains(v)} />
       <div class="hint faint mono">{scopes.find((x) => x.value === st!.scope)?.hint()}</div>
@@ -417,8 +448,8 @@
           <div class="label sub2">{t("xray через прокси-обходчик", "xray through the bypass proxy")}</div>
           <div class="hint faint mono">
             {t(
-              "Xray ходит к серверам через прокси-обходчик, а тот режет ClientHello своими приёмами (как мосты на вкладке Tor). Нужен включённый прокси-обходчик; в режиме TUN не работает. Включено — нарезка в xray ниже не применяется.",
-              "Xray reaches its servers through the bypass proxy, which splits the ClientHello its own way (like bridges on the Tor tab). Needs the bypass proxy running; does not work in TUN mode. When on, xray's own splitting below is not used.",
+              "Xray ходит к серверам через прокси-обходчик, а тот режет ClientHello своими приёмами (как мосты на вкладке Tor). Нужен включённый прокси-обходчик; в режиме TUN не работает. Включено — своя нарезка Xray ниже не применяется.",
+              "Xray reaches its servers through the bypass proxy, which splits the ClientHello its own way (like bridges on the Tor tab). Needs the bypass proxy running; does not work in TUN mode. When on, Xray's own splitting below is not used.",
             )}
             {#if st.via_proxy && st.tun}<span class="warn"> {t("Сейчас TUN — не действует.", "TUN is on — not in effect.")}</span>
             {:else if st.via_proxy && !st.proxy_running}<span class="warn"> {t("Прокси-обходчик выключен — Xray не запустится.", "The bypass proxy is off — Xray will not start.")}</span>{/if}
@@ -428,7 +459,7 @@
       </div>
       <div class="opt">
         <div>
-          <div class="label sub2">{t("нарезка clienthello в xray", "clienthello splitting in xray")}</div>
+          <div class="label sub2">{t("своя нарезка Xray (ClientHello)", "Xray's own splitting (ClientHello)")}</div>
           <div class="hint faint mono">{t("если сам сервер режут по SNI: первый пакет TLS уходит кусками (finalmask fragment). Для серверов, где нарезка уже задана в подписке, не меняется.", "if the server itself is cut by SNI: the first TLS packet goes in pieces (finalmask fragment). Servers that already set it in the subscription keep theirs.")}</div>
         </div>
         <Switch checked={st.fragment} disabled={app.busy} onchange={(v) => set({ fragment: v })} />
@@ -455,6 +486,8 @@
       {#if log.length}<pre class="code mono">{log.join("\n")}</pre>{:else}<div class="hint faint mono">{t("пусто — Xray не запускался", "empty — Xray has not run")}</div>{/if}
     </details>
     {/if}
+  {:else}
+    <LoadState error={loadError} onretry={load} />
   {/if}
 </div>
 
