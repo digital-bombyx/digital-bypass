@@ -52,6 +52,38 @@ pub fn ensure(src: &Path, dst: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Пользовательские файлы из прежней папки сборки (переезд в защищённую папку):
+/// свои списки `*-user.txt`, включённый game filter и текущий режим ipset.
+/// Это данные, не код: их можно брать и из папки, куда пишет пользователь.
+pub fn migrate_user_files(old: &Path, new: &Path) {
+    if !crate::zapret_dir::is_valid(old) {
+        return;
+    }
+    let mut files: Vec<PathBuf> = vec![PathBuf::from(r"utils\game_filter.enabled"), PathBuf::from(r"lists\ipset-all.txt")];
+    if let Ok(rd) = std::fs::read_dir(old.join("lists")) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.ends_with("-user.txt") {
+                files.push(PathBuf::from("lists").join(n));
+            }
+        }
+    }
+    for rel in files {
+        let src = old.join(&rel);
+        // Только обычные файлы: ссылку не разыменовываем.
+        if !std::fs::symlink_metadata(&src).map(|m| m.is_file()).unwrap_or(false) {
+            continue;
+        }
+        if let Ok(b) = std::fs::read(&src) {
+            let dst = new.join(&rel);
+            if let Some(p) = dst.parent() {
+                let _ = std::fs::create_dir_all(p);
+            }
+            let _ = std::fs::write(dst, b);
+        }
+    }
+}
+
 fn copy_tree(dir: &Path, dst_root: &Path, src_root: &Path, first_install: bool, failed: &mut Vec<String>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -135,6 +167,22 @@ mod tests {
             crate::strategy::build_args(&dst, &s.file, &v).unwrap();
         }
         let _ = std::fs::remove_dir_all(&dst);
+    }
+
+    #[test]
+    fn migrate_takes_user_lists() {
+        let (src, old, new) = (tmp("msrc"), tmp("mold"), tmp("mnew"));
+        mk(&src, "1", "203.0.113.113/32");
+        ensure(&src, &old).unwrap();
+        ensure(&src, &new).unwrap();
+        std::fs::write(old.join("lists/list-general-user.txt"), "my.example.com").unwrap();
+        std::fs::write(old.join("lists/ipset-all.txt"), "").unwrap();
+        migrate_user_files(&old, &new);
+        assert_eq!(std::fs::read_to_string(new.join("lists/list-general-user.txt")).unwrap(), "my.example.com");
+        assert_eq!(std::fs::read_to_string(new.join("lists/ipset-all.txt")).unwrap(), "");
+        for d in [src, old, new] {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 
     #[test]

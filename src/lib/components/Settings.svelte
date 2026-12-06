@@ -148,7 +148,7 @@
     <div class="hint faint mono">{t("Файл JSON со всеми настройками: стратегия, списки, прокси, Tor, Xray, MCP. Состояние этого ПК (что сейчас включено, прежние DNS и прокси Windows) не переносится.", "A JSON file with every setting: strategy, lists, proxy, Tor, Xray, MCP. This PC's state (what is on now, the previous Windows DNS and proxy) is not included.")}</div>
     <div class="line io">
       <label class="chk mono"><input type="checkbox" bind:checked={withSecrets} /> {t("с секретами", "include secrets")}</label>
-      <span class="hint faint mono grow">{withSecrets ? t("в файле будут подписки Xray, токен MCP, пароли и ключи — не отправляйте его другим", "the file will contain Xray subscriptions, the MCP token, passwords and keys — don't share it") : t("без подписок Xray, токена MCP, паролей и ключей Worker — при импорте останутся свои", "without Xray subscriptions, the MCP token, passwords and Worker keys — your own are kept on import")}</span>
+      <span class="hint faint mono grow">{withSecrets ? t("в файле будут подписки Xray, токен MCP, пароли и ключи — не отправляйте его другим", "the file will contain Xray subscriptions, the MCP token, passwords and keys — don't share it") : t("без подписок Xray, токена MCP, паролей и ключей Worker — при импорте останутся свои", "without Xray subscriptions, the MCP token, passwords and Worker keys — your own are kept on import")}. {t("MCP, раздача в LAN и системный прокси при импорте не меняются", "MCP, LAN sharing and the system proxy are not changed by import")}</span>
     </div>
     <div class="actions">
       <button class="btn sm" disabled={app.busy} onclick={exportSettings}><Download size={13} /> {t("Экспорт", "Export")}</button>

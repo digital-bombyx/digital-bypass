@@ -31,6 +31,9 @@ pub struct Snapshot {
 
 pub struct Trial {
     snap: Snapshot,
+    /// Состояние сразу после последнего изменения от ИИ. Что с тех пор поменяли
+    /// вручную (стратегию, прокси, транспорт Tor, сервер Xray, списки), откат не трогает.
+    ai: Option<Snapshot>,
     /// Нет — изменение ещё выполняется (долгий подбор стратегии).
     deadline: Option<Instant>,
     tools: Vec<String>,
@@ -79,15 +82,17 @@ pub fn begin(app: &AppHandle) {
     let mut g = st.mcp_trial.lock().unwrap();
     match g.as_mut() {
         Some(t) => t.deadline = None,
-        None => *g = Some(Trial { snap: snapshot(&st), deadline: None, tools: Vec::new() }),
+        None => *g = Some(Trial { snap: snapshot(&st), ai: None, deadline: None, tools: Vec::new() }),
     }
 }
 
 /// После изменения: запустить (продлить) отсчёт.
 pub fn after(app: &AppHandle, tool: &str) {
     let st = app.state::<AppState>();
+    let snap = st.mcp_trial.lock().unwrap().is_some().then(|| snapshot(&st));
     let mut g = st.mcp_trial.lock().unwrap();
     if let Some(t) = g.as_mut() {
+        t.ai = snap;
         t.deadline = Some(Instant::now() + TRIAL);
         if !t.tools.iter().any(|x| x == tool) {
             t.tools.push(tool.to_string());
@@ -118,6 +123,10 @@ pub fn rollback(app: &AppHandle) -> R<Vec<String>> {
         return Err("no pending changes to roll back".into());
     };
     let s = t.snap;
+    // Изменено вручную после ИИ: значение сейчас не то, что оставил ИИ.
+    let cur = snapshot(&st);
+    let manual = |f: &dyn Fn(&Snapshot) -> Option<serde_json::Value>| t.ai.as_ref().is_some_and(|a| f(a) != f(&cur));
+    let list_of = |sn: &Snapshot, kind: &str| sn.lists.iter().find(|(k, _)| k == kind).map(|(_, v)| v.clone());
     let mut done = Vec::new();
     let mut errs = Vec::new();
     let mut step = |what: &str, r: R<()>| match r {
@@ -128,6 +137,9 @@ pub fn rollback(app: &AppHandle) -> R<Vec<String>> {
     // Списки zapret2 — до перезапуска zapret, чтобы он взял старые.
     if let Ok(dir) = st.dir() {
         for (kind, text) in &s.lists {
+            if manual(&|x| list_of(x, kind).map(serde_json::Value::from)) {
+                continue;
+            }
             if crate::lists::read(&dir, kind).ok().as_deref() != Some(text.as_str()) {
                 step(&format!("list {kind}"), crate::list_write(app.state(), kind.clone(), text.clone()).map(|_| ()));
             }
@@ -136,22 +148,29 @@ pub fn rollback(app: &AppHandle) -> R<Vec<String>> {
 
     // zapret2: стратегия и включён ли.
     let z = st.runner.status();
+    let keep_zapret = manual(&|x| serde_json::to_value(&x.strategy).ok());
     let cur_strategy = st.settings.lock().unwrap().strategy.clone();
-    if cur_strategy != s.strategy {
+    if keep_zapret {
+        step("zapret2: kept manual change", Ok(()));
+    } else if cur_strategy != s.strategy {
         st.update(|x| x.strategy = s.strategy.clone());
     }
-    if s.zapret_running {
-        if !z.running || z.strategy != s.strategy {
-            step("zapret2", st.apply());
+    if !keep_zapret {
+        if s.zapret_running {
+            if !z.running || z.strategy != s.strategy {
+                step("zapret2", st.apply());
+            }
+        } else if z.running {
+            step("zapret2 off", st.disable());
         }
-    } else if z.running {
-        step("zapret2 off", st.disable());
     }
 
     // Прокси: настройки и включён ли (выключение возвращает и системный прокси Windows).
     let same_cfg = serde_json::to_value(&st.settings.lock().unwrap().proxy).ok() == serde_json::to_value(&s.proxy).ok();
     let running = st.proxy.lock().unwrap().is_some();
-    if s.proxy_running {
+    if manual(&|x| serde_json::to_value(&x.proxy).ok()) {
+        step("proxy: kept manual change", Ok(()));
+    } else if s.proxy_running {
         if !running || !same_cfg {
             step("proxy", st.proxy_start(s.proxy.clone()));
         }
@@ -166,11 +185,14 @@ pub fn rollback(app: &AppHandle) -> R<Vec<String>> {
     }
 
     // Tor.
-    if st.settings.lock().unwrap().tor.transport != s.tor_transport {
+    let keep_tor = manual(&|x| Some(x.tor_transport.clone().into()));
+    if !keep_tor && st.settings.lock().unwrap().tor.transport != s.tor_transport {
         st.update(|x| x.tor.transport = s.tor_transport.clone());
     }
     let tor_now = st.tor.lock().unwrap().is_some();
-    if s.tor_running && !tor_now {
+    if keep_tor {
+        step("tor: kept manual change", Ok(()));
+    } else if s.tor_running && !tor_now {
         let cfg = st.settings.lock().unwrap().tor.clone();
         step("tor", st.tor_start(cfg));
     } else if !s.tor_running && tor_now {
@@ -180,16 +202,21 @@ pub fn rollback(app: &AppHandle) -> R<Vec<String>> {
 
     // Xray: выбранный сервер и включён ли.
     let xc = st.settings.lock().unwrap().xray.clone();
-    if xc.selected != s.xray_selected {
+    let keep_xray = manual(&|x| Some(x.xray_selected.clone().into()));
+    if keep_xray {
+        step("xray: kept manual change", Ok(()));
+    } else if xc.selected != s.xray_selected {
         step("xray server", crate::xray_set(app.state(), xc.port, s.xray_selected.clone(), xc.routing.clone(), xc.fragment, None).map(|_| ()));
     }
     let xray_now = st.xray.lock().unwrap().is_some();
-    if s.xray_running && !xray_now {
-        let cfg = st.settings.lock().unwrap().xray.clone();
-        step("xray", st.xray_start(cfg));
-    } else if !s.xray_running && xray_now {
-        st.xray_stop();
-        step("xray off", Ok(()));
+    if !keep_xray {
+        if s.xray_running && !xray_now {
+            let cfg = st.settings.lock().unwrap().xray.clone();
+            step("xray", st.xray_start(cfg));
+        } else if !s.xray_running && xray_now {
+            st.xray_stop();
+            step("xray off", Ok(()));
+        }
     }
 
     let _ = app.emit("mcp-trial", ());

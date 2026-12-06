@@ -16,6 +16,22 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+/// Задача запускает другой exe (старая установка в %LOCALAPPDATA%, куда может писать
+/// любой процесс пользователя) — пересоздать её на текущий.
+pub fn refresh() {
+    let Ok(out) = crate::util::run_hidden(&schtasks(), &["/query", "/tn", TASK, "/xml"]) else { return };
+    if !out.status.success() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    // Вывод schtasks /xml — в кодировке консоли; путь сравниваем без учёта регистра.
+    let xml = String::from_utf8_lossy(&out.stdout).to_lowercase();
+    let want = xml_escape(&exe.to_string_lossy()).to_lowercase();
+    if !xml.contains(&format!("<command>{want}</command>")) {
+        let _ = set(true);
+    }
+}
+
 pub fn set(enabled: bool) -> Result<(), String> {
     if !enabled {
         let _ = crate::util::run_hidden(&schtasks(), &["/delete", "/tn", TASK, "/f"]);
@@ -55,7 +71,9 @@ pub fn set(enabled: bool) -> Result<(), String> {
     for u in xml.encode_utf16() {
         bytes.extend_from_slice(&u.to_le_bytes());
     }
-    let path = std::env::temp_dir().join("digital-bypass-task.xml");
+    // XML — в защищённую папку со случайным именем: между записью и чтением schtasks
+    // процесс без прав не должен успеть подменить задачу на свою с наивысшими правами.
+    let path = crate::secure::tmp_path("task", "xml");
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     let out = crate::util::run_hidden(&schtasks(), &["/create", "/tn", TASK, "/xml", &path.to_string_lossy(), "/f"])
         .map_err(|e| e.to_string())?;

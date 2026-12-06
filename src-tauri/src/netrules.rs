@@ -69,10 +69,11 @@ fn parse(out: &str) -> Vec<String> {
     v
 }
 
-/// Отпечаток подключений: меняется при смене сети.
+/// Отпечаток подключений: меняется при смене сети. Снимается раз в 10 с, поэтому
+/// только через API адаптеров — без netsh и PowerShell.
 pub fn fingerprint() -> String {
     let mut v: Vec<String> =
-        crate::dns::info().adapters.into_iter().filter(|a| a.up && a.gateway).map(|a| format!("{}={}", a.guid, a.addresses.join(","))).collect();
+        crate::dns::adapters().into_iter().filter(|a| a.up && a.gateway).map(|a| format!("{}={}", a.guid, a.addresses.join(","))).collect();
     v.sort();
     v.join(";")
 }

@@ -9,7 +9,10 @@ pub fn is_valid(p: &Path) -> bool {
 pub fn detect(configured: Option<&str>, bundled: Option<&Path>) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(c) = configured.filter(|c| !c.trim().is_empty()) {
-        candidates.push(PathBuf::from(c));
+        let p = PathBuf::from(c);
+        if trusted(&p) {
+            candidates.push(p);
+        }
     }
     if let Some(b) = bundled {
         candidates.push(b.to_path_buf());
@@ -24,9 +27,19 @@ pub fn detect(configured: Option<&str>, bundled: Option<&Path>) -> Option<PathBu
             }
         }
     }
-    candidates.push(PathBuf::from(r"D:\zapret-discord-youtube"));
-    candidates.push(PathBuf::from(r"C:\zapret-discord-youtube"));
+    for p in [r"D:\zapret-discord-youtube", r"C:\zapret-discord-youtube"] {
+        let p = PathBuf::from(p);
+        if trusted(&p) {
+            candidates.push(p);
+        }
+    }
     candidates.into_iter().find(|p| is_valid(p))
+}
+
+/// Папку вне установки берём, только если winws2 из неё не подменить без прав:
+/// при работе с правами администратора её exe должен принадлежать администраторам.
+fn trusted(p: &Path) -> bool {
+    !crate::winapi::is_admin() || crate::secure::is_admin_owned(&p.join("bin").join("winws2.exe"))
 }
 
 /// Версия сборки из .service/version.txt.

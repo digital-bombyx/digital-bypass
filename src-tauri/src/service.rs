@@ -36,6 +36,13 @@ pub fn state(name: &str) -> (bool, bool) {
     }
 }
 
+/// Какой exe запускает служба (None — службы нет).
+pub fn exe_path(name: &str) -> Option<std::path::PathBuf> {
+    let m = manager(false).ok()?;
+    let s = m.open_service(name, ServiceAccess::QUERY_CONFIG).ok()?;
+    s.query_config().ok().map(|c| c.executable_path)
+}
+
 /// Имя стратегии, которое service.bat (и мы) пишет в реестр при установке.
 pub fn installed_strategy() -> Option<String> {
     let out = crate::util::run_hidden(&crate::util::system32("reg.exe"), &["query", REG_KEY, "/v", REG_VALUE]).ok()?;

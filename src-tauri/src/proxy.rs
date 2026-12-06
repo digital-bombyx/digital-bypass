@@ -24,6 +24,10 @@ use std::time::Duration;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const FIRST_DATA_TIMEOUT: Duration = Duration::from_secs(10);
+/// Сколько ждать первых байт клиента в туннеле, чтобы их нарезать. Браузер шлёт
+/// ClientHello сразу; молчит клиент — значит, первым говорит сервер (SSH, SMTP,
+/// IMAP, FTP): тогда просто пересылаем, а не рвём соединение через 10 с.
+const CLIENT_FIRST_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -915,6 +919,13 @@ impl Config {
     /// Проверка логина и пароля перед запуском.
     pub fn validate_auth(&self) -> Result<(), String> {
         if self.user.is_empty() && self.pass.is_empty() {
+            // В сети кафе или офиса без пароля прокси открыт всем соседям.
+            if self.lan {
+                return Err(crate::tr!(
+                    "для раздачи в локальную сеть задайте логин и пароль (Proxy → LAN)",
+                    "set a user and password to share on the local network (Proxy → LAN)"
+                ));
+            }
             return Ok(());
         }
         let ok_chars = |s: &str| !s.is_empty() && s.len() <= 255 && !s.chars().any(char::is_control);
@@ -1062,6 +1073,25 @@ fn socks5_handshake(c: &mut (impl Read + Write), creds: Option<(&str, &str)>) ->
     addr.extend_from_slice(&tail);
     let (host, port, _) = parse_socks_addr(&addr).ok_or_else(|| std::io::Error::other("socks5: bad address"))?;
     Ok((host, port))
+}
+
+fn is_loopback_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => a.is_loopback(),
+        IpAddr::V6(a) => a.is_loopback() || a.to_ipv4_mapped().is_some_and(|v| v.is_loopback()),
+    }
+}
+
+/// Цель — сам ПК: петля, «любой адрес» или localhost.
+fn is_local_target(host: &str) -> bool {
+    let h = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
+    if h == "localhost" || h.ends_with(".localhost") {
+        return true;
+    }
+    match h.parse::<IpAddr>() {
+        Ok(ip) => is_loopback_ip(ip) || ip.is_unspecified() || matches!(ip, IpAddr::V6(a) if a.to_ipv4_mapped().is_some_and(|v| v.is_unspecified())),
+        Err(_) => false,
+    }
 }
 
 /// Можно ли пускать клиента: петля и частные сети (для раздачи в LAN).
@@ -1272,8 +1302,6 @@ impl Shared {
         }
     }
 
-    /// Автоматический режим: попытки разными способами, пока сервер не ответит
-    /// TLS-записью Handshake. Возвращает соединение и первые байты ответа.
     /// Записать соединение в журнал (один раз на соединение).
     fn log_entry(&self, tr: &mut Trace, t0: std::time::Instant, ok: bool, error: Option<String>) {
         if !self.cfg.log || tr.logged || tr.host.is_empty() {
@@ -1299,6 +1327,8 @@ impl Shared {
         l.push_back(e);
     }
 
+    /// Автоматический режим: попытки разными способами, пока сервер не ответит
+    /// TLS-записью Handshake. Возвращает соединение и первые байты ответа.
     fn auto_connect(&self, mut up: Option<TcpStream>, host: &str, port: u16, first: &[u8], tr: &mut Trace) -> std::io::Result<(TcpStream, Vec<u8>)> {
         let order = attempt_order(&self.primary(), self.cached_variant(host).as_ref(), &self.cfg.auto_chain, 4);
         let wait = Duration::from_secs(self.cfg.auto_timeout as u64);
@@ -1375,11 +1405,17 @@ impl Shared {
         let mut first = early;
         if first.is_empty() {
             let mut tmp = [0u8; 16 * 1024];
-            let n = client.read(&mut tmp)?;
-            if n == 0 {
-                return Ok(());
+            client.set_read_timeout(Some(CLIENT_FIRST_WAIT))?;
+            match client.read(&mut tmp) {
+                Ok(0) => return Ok(()),
+                Ok(n) => first.extend_from_slice(&tmp[..n]),
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                    self.log_entry(tr, t0, true, None);
+                    return relay(client, up);
+                }
+                Err(e) => return Err(e),
             }
-            first.extend_from_slice(&tmp[..n]);
+            client.set_read_timeout(Some(FIRST_DATA_TIMEOUT))?;
         }
         if self.cfg.auto && find_sni(&first).is_some() {
             let (up, reply) = self.auto_connect(Some(up), &host.to_ascii_lowercase(), port, &first, tr).inspect_err(|_| tr.up_failed = true)?;
@@ -1397,11 +1433,18 @@ impl Shared {
 
     /// Логин и пароль, если они нужны этому клиенту (не с самого ПК).
     fn creds_for(&self, peer: IpAddr) -> Option<(&str, &str)> {
-        let local = match peer {
-            IpAddr::V4(a) => a.is_loopback(),
-            IpAddr::V6(a) => a.is_loopback() || a.to_ipv4_mapped().is_some_and(|v| v.is_loopback()),
-        };
-        (!self.cfg.user.is_empty() && !local).then_some((self.cfg.user.as_str(), self.cfg.pass.as_str()))
+        (!self.cfg.user.is_empty() && !is_loopback_ip(peer)).then_some((self.cfg.user.as_str(), self.cfg.pass.as_str()))
+    }
+
+    /// Как `decide`, но соседям по сети — не на сам ПК: через `CONNECT 127.0.0.1:…`
+    /// они попали бы на MCP, вход Xray, Telegram-прокси и резолвер, которые слушают
+    /// только петлю.
+    fn decide_for(&self, host: &str, remote: bool) -> Action {
+        if remote && is_local_target(host) {
+            Action::Block
+        } else {
+            self.decide(host)
+        }
     }
 
     fn handle(&self, client: TcpStream) -> std::io::Result<()> {
@@ -1449,11 +1492,13 @@ impl Shared {
 
     fn handle_inner(&self, mut client: TcpStream, tr: &mut Trace, t0: std::time::Instant) -> std::io::Result<()> {
         client.set_read_timeout(Some(FIRST_DATA_TIMEOUT))?;
-        let creds = self.creds_for(client.peer_addr()?.ip());
+        let peer = client.peer_addr()?.ip();
+        let remote = !is_loopback_ip(peer);
+        let creds = self.creds_for(peer);
         let mut b = [0u8; 1];
         if client.peek(&mut b)? == 1 && b[0] == 5 {
             let (host, port) = socks5_handshake(&mut client, creds)?;
-            let action = self.decide(&host);
+            let action = self.decide_for(&host, remote);
             self.count(action);
             (tr.host, tr.port, tr.action) = (host.clone(), port, Some(action));
             if action == Action::Block {
@@ -1508,7 +1553,7 @@ impl Shared {
         let req = parse_request(&head).ok_or_else(|| std::io::Error::other("bad request"))?;
         match req {
             Request::Connect { host, port } => {
-                let action = self.decide(&host);
+                let action = self.decide_for(&host, remote);
                 self.count(action);
                 (tr.host, tr.port, tr.action) = (host.clone(), port, Some(action));
                 if action == Action::Block {
@@ -1553,7 +1598,7 @@ impl Shared {
             }
             Request::Http { host, port, head } => {
                 (tr.host, tr.port, tr.action) = (host.clone(), port, Some(Action::Pass));
-                let a = self.decide(&host);
+                let a = self.decide_for(&host, remote);
                 if a == Action::Block {
                     tr.action = Some(Action::Block);
                     self.count(Action::Block);
@@ -1660,6 +1705,9 @@ pub fn connect_race_buf(addrs: &[SocketAddr], timeout: Duration, rcvbuf: u32) ->
 fn relay(client: TcpStream, up: TcpStream) -> std::io::Result<()> {
     client.set_read_timeout(None)?;
     up.set_read_timeout(None)?;
+    // Без таймаута чтения мёртвый пир держал бы два потока вечно — keepalive его найдёт.
+    crate::telegram::keepalive(&client);
+    crate::telegram::keepalive(&up);
     let (mut c2, mut u2) = (client.try_clone()?, up.try_clone()?);
     let t = std::thread::spawn(move || {
         // Первый кусок ответа — с маленьким буфером (если он задан), дальше полный.
@@ -1945,11 +1993,20 @@ pub fn our_server(port: u16) -> String {
     format!("127.0.0.1:{port}")
 }
 
+/// Исключения системного прокси: сам ПК и частные сети (весь 172.16.0.0/12,
+/// IPv6-петля, имена .local) — они не должны идти через прокси.
+fn system_override() -> String {
+    let mut v = vec!["localhost".to_string(), "127.*".into(), "10.*".into()];
+    v.extend((16..=31).map(|n| format!("172.{n}.*")));
+    v.extend(["192.168.*", "169.254.*", "[::1]", "*.local", "<local>"].map(String::from));
+    v.join(";")
+}
+
 /// Включить наш прокси в системе; вернуть прежние настройки.
 pub fn system_set(port: u16) -> Result<SystemProxy, String> {
     let prev = system_current();
     reg::set_sz(INET, "ProxyServer", Some(&our_server(port)))?;
-    reg::set_sz(INET, "ProxyOverride", Some("localhost;127.*;10.*;172.16.*;192.168.*;<local>"))?;
+    reg::set_sz(INET, "ProxyOverride", Some(&system_override()))?;
     reg::set_dword(INET, "ProxyEnable", 1)?;
     notify_wininet();
     Ok(prev)
@@ -2358,6 +2415,24 @@ mod tests {
     }
 
     #[test]
+    fn local_targets() {
+        for h in ["127.0.0.1", "127.5.0.1", "localhost", "a.localhost", "LOCALHOST.", "[::1]", "::1", "0.0.0.0", "::ffff:127.0.0.1"] {
+            assert!(is_local_target(h), "{h}");
+        }
+        for h in ["example.com", "192.168.1.5", "10.0.0.1", "localhost.example.com"] {
+            assert!(!is_local_target(h), "{h}");
+        }
+    }
+
+    #[test]
+    fn lan_needs_password() {
+        let c = |lan: bool, u: &str, p: &str| Config { lan, user: u.into(), pass: p.into(), ..Default::default() }.validate_auth().is_ok();
+        assert!(c(false, "", ""));
+        assert!(!c(true, "", ""));
+        assert!(c(true, "u", "p"));
+    }
+
+    #[test]
     fn lan_peers() {
         for ok in ["127.0.0.1", "192.168.0.10", "10.1.2.3", "172.20.0.5", "169.254.1.1", "::1", "fe80::1", "fd00::1", "::ffff:192.168.1.5"] {
             assert!(is_lan_peer(ok.parse().unwrap()), "{ok}");
@@ -2615,6 +2690,41 @@ mod tests {
         let mut pong = [0u8; 4];
         c.read_exact(&mut pong).unwrap();
         assert_eq!(&pong, b"pong");
+        srv.join().unwrap();
+    }
+
+    /// SSH, SMTP: первым говорит сервер, клиент молчит. Туннель не ждёт от
+    /// клиента ClientHello 10 с и не рвёт соединение, а пересылает баннер.
+    #[test]
+    fn server_speaks_first() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let sport = server.local_addr().unwrap().port();
+        let srv = std::thread::spawn(move || {
+            let (mut s, _) = server.accept().unwrap();
+            s.write_all(b"SSH-2.0-test\r\n").unwrap();
+            let mut hi = [0u8; 2];
+            s.read_exact(&mut hi).unwrap();
+            assert_eq!(&hi, b"hi");
+            s.write_all(b"ok").unwrap();
+        });
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        let pport = probe.local_addr().unwrap().port();
+        drop(probe);
+        let cfg = Config { port: pport, split: "sni".into(), disorder: false, doh: false, system: false, ..Default::default() };
+        let _proxy = Proxy::start(cfg, &[]).unwrap();
+        let mut c = TcpStream::connect(("127.0.0.1", pport)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(c, "CONNECT 127.0.0.1:{sport} HTTP/1.1\r\n\r\n").unwrap();
+        let mut resp = [0u8; 39];
+        c.read_exact(&mut resp).unwrap();
+        assert!(resp.starts_with(b"HTTP/1.1 200"));
+        let mut banner = [0u8; 14];
+        c.read_exact(&mut banner).unwrap();
+        assert_eq!(&banner, b"SSH-2.0-test\r\n");
+        c.write_all(b"hi").unwrap();
+        let mut ok = [0u8; 2];
+        c.read_exact(&mut ok).unwrap();
+        assert_eq!(&ok, b"ok");
         srv.join().unwrap();
     }
 }

@@ -27,6 +27,8 @@ rustls-native-certs = "0.8"
 aes = "0.8"
 sha2 = "0.10"
 getrandom = "0.2"
+# Свой рантайм для команд Tauri (тот же tokio, что тянет Tauri), см. `ipc_runtime`.
+tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.8"
@@ -38,6 +40,8 @@ windows-core = "0.62"
 windows-sys = { version = "0.60", features = [
   "Win32_Foundation",
   "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
   "Win32_System_Threading",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_NetworkManagement_IpHelper",

@@ -614,6 +614,54 @@ pub struct TlsDuplex {
     conn: Mutex<(rustls::ClientConnection, TcpStream)>,
     rd: Mutex<TcpStream>,
     raw: TcpStream,
+    watch: Arc<SendWatch>,
+}
+
+/// Сколько запись может стоять без единого отправленного байта. Таймаут записи
+/// на сокете не годится (после него Windows считает сокет неисправным, issue #4),
+/// а без предела «замороженное» соединение держит `send` — и мьютекс TLS, из-за
+/// которого стоит и чтение, — вечно: два потока и сокет на каждое такое соединение.
+const SEND_STALL: Duration = Duration::from_secs(60);
+
+/// Состояние записи для сторожа: идёт ли запись и когда ушёл последний кусок.
+struct SendWatch {
+    raw: TcpStream,
+    busy: AtomicBool,
+    /// Миллисекунды от старта сторожа.
+    last: AtomicU64,
+}
+
+fn watch_clock() -> u64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// Один поток на всё приложение: раз в 5 с рвёт соединения, запись в которые
+/// стоит дольше `SEND_STALL`. Тогда `send` получает ошибку, и пересылка закрывается.
+fn watch_send(w: &Arc<SendWatch>) {
+    static LIST: std::sync::OnceLock<Mutex<Vec<std::sync::Weak<SendWatch>>>> = std::sync::OnceLock::new();
+    let list = LIST.get_or_init(|| {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let now = watch_clock();
+            let mut l = LIST.get().unwrap().lock().unwrap();
+            l.retain(|x| x.strong_count() > 0);
+            for w in l.iter().filter_map(|x| x.upgrade()) {
+                if w.busy.load(Ordering::SeqCst) && now.saturating_sub(w.last.load(Ordering::SeqCst)) > SEND_STALL.as_millis() as u64 {
+                    let _ = w.raw.shutdown(Shutdown::Both);
+                }
+            }
+        });
+        Mutex::new(Vec::new())
+    });
+    list.lock().unwrap().push(Arc::downgrade(w));
+}
+
+/// TCP keepalive: мёртвый пир (пропал Wi-Fi, NAT забыл соединение) обнаружится
+/// примерно за минуту, а не будет держать потоки и сокеты вечно.
+pub fn keepalive(s: &TcpStream) {
+    let ka = socket2::TcpKeepalive::new().with_time(Duration::from_secs(30)).with_interval(Duration::from_secs(10));
+    let _ = socket2::SockRef::from(s).set_tcp_keepalive(&ka);
 }
 
 impl TlsDuplex {
@@ -624,36 +672,53 @@ impl TlsDuplex {
     }
 
     /// `sni_override` — подменное имя в ClientHello (сертификат тогда
-    /// проверяется по цепочке без сверки имени).
+    /// проверяется по цепочке и по настоящему имени `sni`).
     pub fn connect_as(addr: SocketAddr, sni: &str, sni_override: Option<&str>, fragment: bool) -> std::io::Result<Self> {
         let tcp = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)?;
         tcp.set_nodelay(true)?;
+        keepalive(&tcp);
         tcp.set_read_timeout(Some(IO_TIMEOUT))?;
         tcp.set_write_timeout(Some(IO_TIMEOUT))?;
         let name = rustls::pki_types::ServerName::try_from(sni_override.unwrap_or(sni).to_string())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
-        let config = if sni_override.is_some() { crate::doh::tls_config_any_name() } else { crate::doh::tls_config() };
+        let config = if sni_override.is_some() { crate::doh::tls_config_any_name(sni)? } else { crate::doh::tls_config() };
         let mut conn = rustls::ClientConnection::new(config, name).map_err(std::io::Error::other)?;
         let mut io = crate::diag::Fragmenting { inner: tcp.try_clone()?, first: fragment, disorder: false, got: 0 };
         while conn.is_handshaking() {
             conn.complete_io(&mut io)?;
         }
-        tcp.set_read_timeout(None)?;
-        // Таймаут нужен только на рукопожатие. На медленном канале запись
+        // Таймаут записи нужен только на рукопожатие. На медленном канале запись
         // крупного пакета может стоять дольше 10 с, а после таймаута сокет
         // Windows считается неисправным — загрузка медиа обрывалась (issue #4).
+        // Зависшую запись дальше ловит сторож (`SEND_STALL`). Таймаут чтения
+        // снимает вызывающий, когда закончит своё рукопожатие (`ready`): иначе
+        // «замороженное» после TLS соединение ждёт ответа WebSocket вечно.
         tcp.set_write_timeout(None)?;
-        Ok(TlsDuplex { conn: Mutex::new((conn, tcp.try_clone()?)), rd: Mutex::new(tcp.try_clone()?), raw: tcp })
+        let watch = Arc::new(SendWatch { raw: tcp.try_clone()?, busy: AtomicBool::new(false), last: AtomicU64::new(0) });
+        watch_send(&watch);
+        Ok(TlsDuplex { conn: Mutex::new((conn, tcp.try_clone()?)), rd: Mutex::new(tcp.try_clone()?), raw: tcp, watch })
+    }
+
+    /// Рукопожатие поверх TLS закончено: дальше чтение без таймаута.
+    pub fn ready(&self) -> std::io::Result<()> {
+        self.raw.set_read_timeout(None)
     }
 
     pub fn send(&self, data: &[u8]) -> std::io::Result<()> {
         let mut g = self.conn.lock().unwrap();
         let (c, w) = &mut *g;
         c.writer().write_all(data)?;
-        while c.wants_write() {
-            c.write_tls(w)?;
-        }
-        Ok(())
+        self.watch.last.store(watch_clock(), Ordering::SeqCst);
+        self.watch.busy.store(true, Ordering::SeqCst);
+        let r = (|| {
+            while c.wants_write() {
+                c.write_tls(w)?;
+                self.watch.last.store(watch_clock(), Ordering::SeqCst);
+            }
+            Ok(())
+        })();
+        self.watch.busy.store(false, Ordering::SeqCst);
+        r
     }
 
     /// Дочитать расшифрованные данные в `out`. 0 — соединение закрыто.
@@ -817,6 +882,7 @@ impl Ws {
         if status != "101" {
             return Err(std::io::Error::other(format!("websocket: HTTP {status}")));
         }
+        tls.ready()?;
         // Байты после заголовков — уже кадры.
         Ok((Ws { tls: Arc::new(tls), stream: false }, buf[end..].to_vec()))
     }
@@ -847,6 +913,7 @@ impl Ws {
 /// WebSocket, `first` — то, что клиент уже прислал.
 pub fn ws_pipe(client: TcpStream, ws: Ws, early: Vec<u8>, first: Vec<u8>) -> std::io::Result<()> {
     client.set_read_timeout(None)?;
+    keepalive(&client);
     if !first.is_empty() {
         ws.send(&first)?;
     }
@@ -1275,6 +1342,8 @@ impl Shared {
 
 pub struct TgProxy {
     shared: Arc<Shared>,
+    /// Поток приёма: `Drop` дожидается его, чтобы порт был свободен сразу.
+    accept: Option<std::thread::JoinHandle<()>>,
 }
 
 impl TgProxy {
@@ -1319,13 +1388,14 @@ impl TgProxy {
             freeze_told: AtomicBool::new(false),
         });
         let sh = shared.clone();
-        std::thread::spawn(move || {
+        let accept = std::thread::spawn(move || {
             while !sh.stop.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((s, _)) => {
                         let sh = sh.clone();
                         std::thread::spawn(move || {
                             let _ = s.set_nonblocking(false);
+                            keepalive(&s);
                             sh.total.fetch_add(1, Ordering::Relaxed);
                             sh.active.fetch_add(1, Ordering::Relaxed);
                             if let Err(e) = sh.handle(s) {
@@ -1342,7 +1412,7 @@ impl TgProxy {
                 }
             }
         });
-        Ok(TgProxy { shared })
+        Ok(TgProxy { shared, accept: Some(accept) })
     }
 
     pub fn stats(&self) -> Stats {
@@ -1368,6 +1438,9 @@ impl TgProxy {
 impl Drop for TgProxy {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.accept.take() {
+            let _ = t.join();
+        }
     }
 }
 
@@ -1526,9 +1599,10 @@ mod tests {
         assert_eq!(default_cf_domains().len(), 20);
     }
 
-    /// Сеть: проверка без сверки имени. 1.1.1.1 отдаёт сертификат
-    /// cloudflare-dns.com: с подменным SNI обычная проверка его отвергает,
-    /// а `AnyName` принимает (цепочка настоящая). Только чтение.
+    /// Сеть: подмена SNI. 1.1.1.1 отдаёт сертификат cloudflare-dns.com: с
+    /// подменным SNI обычная проверка его отвергает, а `AnyName` принимает
+    /// (цепочка настоящая и подходит к настоящему имени), но не для чужого имени.
+    /// Только чтение.
     #[test]
     #[ignore]
     fn live_any_name() {
@@ -1539,6 +1613,7 @@ mod tests {
         let lenient = TlsDuplex::connect_as(a, "cloudflare-dns.com", Some("sprinthost.ru"), false);
         println!("any-name: {:?}", lenient.as_ref().err().map(|e| e.to_string()));
         assert!(lenient.is_ok());
+        assert!(TlsDuplex::connect_as(a, "web.telegram.org", Some("sprinthost.ru"), false).is_err());
     }
 
     /// Сеть: настоящий запрос к Telegram через прокси, как от Telegram Desktop.

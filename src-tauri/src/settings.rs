@@ -153,9 +153,13 @@ mod tests {
         assert_eq!(s.xray.routing.direct, vec!["example.ru".to_string()]);
         assert_eq!((s.mcp.token.as_str(), s.proxy.pass.as_str()), ("tok-B", "mine"));
         assert!(!s.proxy_enabled && !s.xray.enabled);
-        // С секретами — берутся из файла.
-        let s = import(&export(&sample(), true).to_string(), &cur).unwrap();
-        assert_eq!((s.mcp.token.as_str(), s.xray.subs.len()), ("tok-A", 1));
+        // С секретами — подписки из файла, а MCP и раздача в сеть всё равно свои.
+        let mut other = sample();
+        other.mcp.allow_changes = true;
+        other.proxy.lan = true;
+        let s = import(&export(&other, true).to_string(), &cur).unwrap();
+        assert_eq!((s.mcp.token.as_str(), s.xray.subs.len()), ("tok-B", 1));
+        assert!(!s.mcp.allow_changes && !s.proxy.lan);
         assert!(import("{\"foo\":1}", &cur).is_err());
         assert!(import("not json", &cur).is_err());
     }
@@ -231,10 +235,12 @@ pub fn import(text: &str, cur: &Settings) -> Result<Settings, String> {
     s.tor.enabled = cur.tor.enabled;
     s.xray.enabled = cur.xray.enabled;
     s.tg.enabled = cur.tg.enabled;
-    s.mcp.enabled = cur.mcp.enabled;
-    if s.mcp.token.is_empty() {
-        s.mcp.token = cur.mcp.token.clone();
-    }
+    // Доступ ИИ (MCP целиком: разрешение на изменения, откат, порт, токен), раздача
+    // прокси в сеть и системный прокси — только свои: «готовые настройки» из чата не
+    // должны открыть прокси соседям или дать чужому ИИ-клиенту менять сеть.
+    s.mcp = cur.mcp.clone();
+    s.proxy.lan = cur.proxy.lan;
+    s.proxy.system = cur.proxy.system;
     if crate::telegram::parse_secret(&s.tg.secret).is_err() {
         s.tg.secret = cur.tg.secret.clone();
     }

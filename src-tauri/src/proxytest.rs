@@ -109,7 +109,7 @@ pub fn parse_curl(out: &str) -> Option<(u16, u64)> {
 
 fn curl_through(port: u16, host: &str, timeout: u64) -> TargetResult {
     let t0 = Instant::now();
-    let out = crate::util::hidden(crate::util::system32("curl.exe"))
+    let out = crate::util::curl()
         .args(["-s", "-o", "NUL", "-w", "%{http_code} %{time_total}", "--max-time", &timeout.to_string()])
         .args(["-x", &format!("http://127.0.0.1:{port}"), &format!("https://{host}/")])
         .output();
@@ -150,7 +150,9 @@ fn run_variant(base: &Config, v: &Variant, targets: &[String], timeout: u64) -> 
     cfg.user.clear();
     cfg.pass.clear();
     cfg.rules = Default::default();
-    let started = free_port().and_then(|p| {
+    // Порт могут занять между проверкой и запуском — тогда берём другой.
+    let started = (0..3).find_map(|_| {
+        let p = free_port()?;
         cfg.port = p;
         Proxy::start(cfg.clone(), &[]).ok().map(|proxy| (p, proxy))
     });

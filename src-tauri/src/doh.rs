@@ -11,13 +11,22 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const TYPE_A: u16 = 1;
 pub const TYPE_AAAA: u16 = 28;
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// Свободных соединений DoH/DoT, которые держим открытыми. Обмен идёт без
+/// общего замка: одновременные запросы берут разные соединения (или открывают новые).
+const POOL: usize = 4;
+/// Одновременных запросов к локальному резолверу (поток на каждый); сверх — SERVFAIL.
+const STUB_INFLIGHT: usize = 64;
+/// Неудач DoH подряд, после которых публичные DoH-серверы на `DOH_COOLDOWN`
+/// пропускаются (сеть их не пускает — белые списки, корпоративная сеть).
+const DOH_FAILS: u32 = 3;
+const DOH_COOLDOWN: Duration = Duration::from_secs(60);
 
 // ---------- DNS-сообщения ----------
 
@@ -130,11 +139,13 @@ pub fn tls_config() -> Arc<rustls::ClientConfig> {
     .clone()
 }
 
-/// Проверка сертификата без сверки имени: цепочка до доверенного корня
-/// проверяется как обычно, допускается только несовпадение имени. Нужна для
-/// подмены SNI (в TLS — чужое имя, сервер отвечает своим сертификатом).
+/// Проверка сертификата при подмене SNI: в ClientHello — чужое имя, а сервер
+/// отвечает своим сертификатом. Цепочка до доверенного корня проверяется как
+/// обычно; если имя не совпало с подменным, сертификат должен подходить к
+/// настоящему имени (`real`) — любой другой сертификат с доверенной цепочкой
+/// (например, от корня антивируса) не принимается.
 #[derive(Debug)]
-pub struct AnyName(Arc<rustls::client::WebPkiServerVerifier>);
+pub struct AnyName(Arc<rustls::client::WebPkiServerVerifier>, rustls::pki_types::ServerName<'static>);
 
 impl rustls::client::danger::ServerCertVerifier for AnyName {
     fn verify_server_cert(
@@ -149,7 +160,7 @@ impl rustls::client::danger::ServerCertVerifier for AnyName {
         match self.0.verify_server_cert(end_entity, intermediates, server_name, ocsp, now) {
             Err(Error::InvalidCertificate(CertificateError::NotValidForName))
             | Err(Error::InvalidCertificate(CertificateError::NotValidForNameContext { .. })) => {
-                Ok(rustls::client::danger::ServerCertVerified::assertion())
+                self.0.verify_server_cert(end_entity, intermediates, &self.1, ocsp, now)
             }
             r => r,
         }
@@ -178,20 +189,26 @@ impl rustls::client::danger::ServerCertVerifier for AnyName {
     }
 }
 
-/// TLS-конфигурация для подмены SNI (см. `AnyName`).
-pub fn tls_config_any_name() -> Arc<rustls::ClientConfig> {
-    static CFG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
-    CFG.get_or_init(|| {
-        let v = rustls::client::WebPkiServerVerifier::builder_with_provider(roots(), provider()).build().expect("verifier");
-        let cfg = rustls::ClientConfig::builder_with_provider(provider())
-            .with_safe_default_protocol_versions()
-            .expect("tls versions")
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AnyName(v)))
-            .with_no_client_auth();
-        Arc::new(cfg)
-    })
-    .clone()
+/// TLS-конфигурация для подмены SNI (см. `AnyName`): сертификат сверяется с
+/// настоящим именем `real`. Конфигурации кешируются по имени (их единицы).
+/// Ошибка — если в хранилище Windows нет корней (раньше это была паника).
+pub fn tls_config_any_name(real: &str) -> std::io::Result<Arc<rustls::ClientConfig>> {
+    static CFG: OnceLock<std::sync::Mutex<std::collections::HashMap<String, Arc<rustls::ClientConfig>>>> = OnceLock::new();
+    let map = CFG.get_or_init(Default::default);
+    if let Some(c) = map.lock().unwrap().get(real) {
+        return Ok(c.clone());
+    }
+    let name = rustls::pki_types::ServerName::try_from(real.to_string()).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
+    let v = rustls::client::WebPkiServerVerifier::builder_with_provider(roots(), provider()).build().map_err(std::io::Error::other)?;
+    let cfg = rustls::ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .map_err(std::io::Error::other)?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AnyName(v, name)))
+        .with_no_client_auth();
+    let cfg = Arc::new(cfg);
+    map.lock().unwrap().insert(real.to_string(), cfg.clone());
+    Ok(cfg)
 }
 
 pub type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
@@ -263,7 +280,8 @@ pub struct DohClient {
     pub template: String,
     tpl: Template,
     addrs: Vec<SocketAddr>,
-    conn: Mutex<Option<Tls>>,
+    /// Свободные соединения (keep-alive). Замок — только чтобы взять или вернуть.
+    pool: Mutex<Vec<Tls>>,
 }
 
 impl DohClient {
@@ -282,7 +300,7 @@ impl DohClient {
         if addrs.is_empty() {
             return Err(crate::tr!("нет адреса DoH-сервера", "no DoH server address"));
         }
-        Ok(DohClient { template: template.to_string(), tpl, addrs, conn: Mutex::new(None) })
+        Ok(DohClient { template: template.to_string(), tpl, addrs, pool: Mutex::new(Vec::new()) })
     }
 
     pub fn bootstrap(&self) -> Vec<IpAddr> {
@@ -327,19 +345,27 @@ impl DohClient {
     }
 
     /// Обмен «сырым» DNS-сообщением. Одна повторная попытка на новом соединении.
+    /// Сетевой обмен идёт без замка: запросы не выстраиваются в очередь за одним
+    /// медленным или «мёртвым» соединением.
     pub fn exchange(&self, query: &[u8]) -> Result<Vec<u8>, String> {
         let proto = if self.tpl.dot { "DoT" } else { "DoH" };
-        let mut guard = self.conn.lock().unwrap();
         for attempt in 0..2 {
-            if guard.is_none() {
-                *guard = Some(self.connect().map_err(|e| format!("{proto} {}: {e}", self.tpl.host))?);
-            }
-            let tls = guard.as_mut().unwrap();
-            let r = if self.tpl.dot { Self::dot(tls, query) } else { Self::post(tls, &self.tpl, query) };
+            // Первая попытка — на свободном соединении из пула, повтор — только на новом.
+            let pooled = if attempt == 0 { self.pool.lock().unwrap().pop() } else { None };
+            let mut tls = match pooled {
+                Some(t) => t,
+                None => self.connect().map_err(|e| format!("{proto} {}: {e}", self.tpl.host))?,
+            };
+            let r = if self.tpl.dot { Self::dot(&mut tls, query) } else { Self::post(&mut tls, &self.tpl, query) };
             match r {
-                Ok(b) => return Ok(b),
+                Ok(b) => {
+                    let mut p = self.pool.lock().unwrap();
+                    if p.len() < POOL {
+                        p.push(tls);
+                    }
+                    return Ok(b);
+                }
                 Err(e) => {
-                    *guard = None;
                     if attempt == 1 {
                         return Err(format!("{proto} {}: {e}", self.tpl.host));
                     }
@@ -455,6 +481,18 @@ pub struct CachedResolver {
     clients: Vec<Arc<DohClient>>,
     ipv6: bool,
     cache: Mutex<HashMap<String, (Vec<IpAddr>, Instant)>>,
+    /// Неудач подряд (ни один сервер не ответил) и до какого момента DoH не пробовать.
+    fails: AtomicU32,
+    down_until: Mutex<Option<Instant>>,
+    /// Имена, которые сейчас разрешаются: одновременные запросы одного имени ждут один ответ.
+    inflight: Mutex<HashMap<String, Arc<Pending>>>,
+}
+
+/// Ответ, которого ждут несколько потоков.
+#[derive(Default)]
+struct Pending {
+    done: Mutex<Option<Option<Vec<IpAddr>>>>,
+    cv: std::sync::Condvar,
 }
 
 impl CachedResolver {
@@ -470,7 +508,14 @@ impl CachedResolver {
             DohClient::new(t, &boot).ok().map(Arc::new)
         })
         .collect();
-        CachedResolver { clients, ipv6, cache: Mutex::new(HashMap::new()) }
+        CachedResolver {
+            clients,
+            ipv6,
+            cache: Mutex::new(HashMap::new()),
+            fails: AtomicU32::new(0),
+            down_until: Mutex::new(None),
+            inflight: Mutex::new(HashMap::new()),
+        }
     }
 
     pub fn cached(&self, name: &str) -> Option<Vec<IpAddr>> {
@@ -483,6 +528,37 @@ impl CachedResolver {
         if let Some(ips) = self.cached(&name) {
             return Some(ips);
         }
+        // DoH недавно не отвечал ни разу подряд — сразу «нет»: вызывающий пойдёт в
+        // системный DNS, а не будет ждать таймаута на каждом новом сайте.
+        if self.down_until.lock().unwrap().is_some_and(|t| t > Instant::now()) {
+            return None;
+        }
+        // То же имя уже разрешается — ждём его ответа.
+        let (pending, mine) = {
+            let mut m = self.inflight.lock().unwrap();
+            match m.get(&name) {
+                Some(p) => (p.clone(), false),
+                None => {
+                    let p = Arc::new(Pending::default());
+                    m.insert(name.clone(), p.clone());
+                    (p, true)
+                }
+            }
+        };
+        if !mine {
+            let g = pending.done.lock().unwrap();
+            let (g, _) = pending.cv.wait_timeout_while(g, TIMEOUT + Duration::from_secs(1), |d| d.is_none()).unwrap();
+            return g.clone().flatten();
+        }
+        let r = self.resolve_now(&name);
+        *pending.done.lock().unwrap() = Some(r.clone());
+        pending.cv.notify_all();
+        self.inflight.lock().unwrap().remove(&name);
+        r
+    }
+
+    fn resolve_now(&self, name: &str) -> Option<Vec<IpAddr>> {
+        let name = name.to_string();
         let types: Vec<u16> = if self.ipv6 { vec![TYPE_A, TYPE_AAAA] } else { vec![TYPE_A] };
         let (tx, rx) = std::sync::mpsc::channel();
         for c in &self.clients {
@@ -496,6 +572,7 @@ impl CachedResolver {
         drop(tx);
         let mut ips: Vec<IpAddr> = Vec::new();
         let mut ttl = u32::MAX;
+        let mut answered = false;
         let deadline = Instant::now() + TIMEOUT;
         // Ждём все ответы, но не дольше таймаута; если что-то уже есть —
         // медленный сервер ждём не больше 300 мс.
@@ -504,6 +581,7 @@ impl CachedResolver {
             let wait = if ips.is_empty() { left } else { left.min(Duration::from_millis(300)) };
             match rx.recv_timeout(wait) {
                 Ok(Ok((v, t))) => {
+                    answered = true;
                     if !v.is_empty() {
                         ttl = ttl.min(t);
                     }
@@ -516,6 +594,12 @@ impl CachedResolver {
                 Ok(Err(_)) => {}
                 Err(_) => break,
             }
+        }
+        if answered {
+            self.fails.store(0, Ordering::SeqCst);
+        } else if self.fails.fetch_add(1, Ordering::SeqCst) + 1 >= DOH_FAILS {
+            self.fails.store(0, Ordering::SeqCst);
+            *self.down_until.lock().unwrap() = Some(Instant::now() + DOH_COOLDOWN);
         }
         if ips.is_empty() {
             return None;
@@ -746,12 +830,26 @@ impl Drop for Stub {
 fn udp_loop(sock: UdpSocket, stop: Arc<AtomicBool>, shared: Arc<Shared>) {
     let _ = sock.set_read_timeout(Some(Duration::from_millis(300)));
     let sock = Arc::new(sock);
+    let inflight = Arc::new(AtomicUsize::new(0));
     let mut buf = [0u8; 4096];
     while !stop.load(Ordering::SeqCst) {
         let Ok((n, from)) = sock.recv_from(&mut buf) else { continue };
         let q = buf[..n].to_vec();
-        let (sock, shared) = (sock.clone(), shared.clone());
+        // Сервер не отвечает, а Windows повторяет запросы — потоки не копим.
+        if inflight.load(Ordering::SeqCst) >= STUB_INFLIGHT {
+            let _ = sock.send_to(&servfail(&q), from);
+            continue;
+        }
+        inflight.fetch_add(1, Ordering::SeqCst);
+        let (sock, shared, inflight) = (sock.clone(), shared.clone(), inflight.clone());
         std::thread::spawn(move || {
+            struct Done(Arc<AtomicUsize>);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            let _done = Done(inflight);
             let mut r = shared.answer(&q);
             if r.is_empty() {
                 return;

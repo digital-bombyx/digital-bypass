@@ -98,7 +98,11 @@ impl Runner {
         cmd.args(args).current_dir(&bin).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| crate::tr!("не удалось запустить winws2.exe: {e}", "failed to start winws2.exe: {e}"))?;
 
-        self.log.lock().unwrap().clear();
+        {
+            let mut l = self.log.lock().unwrap();
+            l.clear();
+            l.push_back(TCP_TS_NOTE.to_string());
+        }
         if let Some(out) = child.stdout.take() {
             pipe_to_log(out, self.log.clone());
         }
@@ -217,7 +221,12 @@ pub(crate) fn pipe_to_log(stream: impl Read + Send + 'static, log: Arc<Mutex<Vec
     });
 }
 
+/// Запись в журнал: настройка Windows меняется и после выхода остаётся (как и у
+/// service.bat). Вернуть — командой из этой строки.
+const TCP_TS_NOTE: &str = "digital-bypass: TCP timestamps enabled in Windows (needed by zapret; stays after exit). Revert: netsh interface tcp set global timestamps=disabled";
+
 /// Как :tcp_enable в service.bat: zapret требует включённых TCP timestamps.
+/// Глобальная настройка Windows, остаётся включённой и после выхода.
 pub(crate) fn tcp_timestamps_enable() {
     let netsh = crate::util::system32("netsh.exe");
     let _ = crate::util::run_hidden(&netsh, &["interface", "tcp", "set", "global", "timestamps=enabled"]);

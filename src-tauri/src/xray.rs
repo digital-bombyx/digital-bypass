@@ -431,9 +431,23 @@ fn xray_cmd(dir: &Path) -> std::process::Command {
 }
 
 /// Проверка конфига самим xray (`run -test`): понятная ошибка до запуска.
+/// Конфиг, уже принятый в прошлый раз, не проверяется заново: с базами geosite
+/// это сотни миллисекунд на каждый перезапуск.
 pub fn check_config(dir: &Path, path: &Path) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    static OK: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
+    let key = std::fs::read(path).ok().map(|b| {
+        let mut h = Sha256::new();
+        h.update(dir.to_string_lossy().as_bytes());
+        h.update(&b);
+        h.finalize().to_vec()
+    });
+    if key.is_some() && *OK.lock().unwrap() == key {
+        return Ok(());
+    }
     let out = xray_cmd(dir).args(["run", "-test", "-c"]).arg(path).output().map_err(|e| format!("xray.exe: {e}"))?;
     if out.status.success() {
+        *OK.lock().unwrap() = key;
         return Ok(());
     }
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -699,7 +713,20 @@ struct TestXray {
 }
 
 impl TestXray {
+    /// Свободный порт узнаётся заранее и отпускается: между этим и запуском xray
+    /// его может занять другая программа. Тогда xray завершается — пробуем с
+    /// новыми портами; а если на порту отвечает чужой, а xray уже нет, проверка
+    /// не идёт через чужую программу.
     fn start(dir: &Path, work: &Path, entries: &[&Entry], dial: Dial) -> Result<TestXray, String> {
+        for _ in 0..3 {
+            if let Some(t) = Self::start_once(dir, work, entries, dial)? {
+                return Ok(t);
+            }
+        }
+        Err(crate::tr!("xray для проверки не запустился (порты заняты?)", "xray for the test did not start (ports busy?)"))
+    }
+
+    fn start_once(dir: &Path, work: &Path, entries: &[&Entry], dial: Dial) -> Result<Option<TestXray>, String> {
         let ports: Vec<u16> = entries.iter().map(|_| free_port()).collect::<Option<_>>().ok_or("no free port")?;
         let conf = build_test(entries, &ports, dial);
         std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
@@ -707,16 +734,24 @@ impl TestXray {
         std::fs::write(&path, serde_json::to_vec(&conf).unwrap_or_default()).map_err(|e| e.to_string())?;
         check_config(dir, &path)?;
         let child = xray_cmd(dir).args(["run", "-c"]).arg(&path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("xray.exe: {e}"))?;
-        let t = TestXray { child, ports, path };
+        let mut t = TestXray { child, ports, path };
         // Ждём, пока поднимется последний вход.
         let t0 = Instant::now();
         while TcpStream::connect_timeout(&([127, 0, 0, 1], *t.ports.last().unwrap()).into(), Duration::from_millis(200)).is_err() {
+            if t.child.try_wait().ok().flatten().is_some() {
+                return Ok(None);
+            }
             if t0.elapsed() > Duration::from_secs(8) {
                 return Err(crate::tr!("xray для проверки не запустился", "xray for the test did not start"));
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        Ok(t)
+        // Порт занятый чужим отвечает сразу, а xray в это время завершается.
+        std::thread::sleep(Duration::from_millis(200));
+        if t.child.try_wait().ok().flatten().is_some() {
+            return Ok(None);
+        }
+        Ok(Some(t))
     }
 }
 
@@ -853,7 +888,7 @@ pub fn speed_test(dir: &Path, work: &Path, entries: &[&Entry], secs: u32, dial: 
 
 /// Качать `secs` секунд через SOCKS; средняя скорость в Мбит/с.
 fn speed_probe(port: u16, secs: u32) -> Result<f64, String> {
-    let out = crate::util::hidden(crate::util::system32("curl.exe"))
+    let out = crate::util::curl()
         .args(["-s", "-o", "NUL", "-m", &secs.to_string(), "-w", "%{http_code} %{speed_download} %{size_download}", "-x", &format!("socks5h://127.0.0.1:{port}"), SPEED_URL])
         .output()
         .map_err(|e| e.to_string())?;
@@ -878,7 +913,7 @@ fn parse_speed(text: &str, exit: i32, secs: u32) -> Result<f64, String> {
 
 /// Запрос generate_204 через SOCKS (имя разрешает сервер); время в мс.
 fn probe(port: u16, timeout: u32) -> Result<u64, String> {
-    let out = crate::util::hidden(crate::util::system32("curl.exe"))
+    let out = crate::util::curl()
         .args(["-s", "-o", "NUL", "-m", &timeout.to_string(), "-w", "%{http_code} %{time_total}", "-x", &format!("socks5h://127.0.0.1:{port}"), "https://www.gstatic.com/generate_204"])
         .output()
         .map_err(|e| e.to_string())?;

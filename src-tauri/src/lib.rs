@@ -20,6 +20,7 @@ mod netrules;
 mod proxy;
 mod proxytest;
 mod runner;
+mod secure;
 mod service;
 mod settings;
 mod sniscan;
@@ -83,6 +84,9 @@ pub struct AppState {
     /// Идёт проверка скорости; `xray_speed_stop` — прервать.
     xray_speed_testing: AtomicBool,
     xray_speed_stop: AtomicBool,
+    /// Занят, пока идёт проверка задержки или скорости: одна проверка за раз
+    /// (два флага выше — только для показа в окне).
+    xray_job: Mutex<()>,
     /// Последняя проверка скорости: id сервера → результат.
     xray_speeds: Mutex<std::collections::HashMap<String, xray::Speed>>,
     /// Изменения от ИИ (MCP), ждущие подтверждения; иначе — откат.
@@ -507,7 +511,7 @@ fn test_start(app: AppHandle, state: State<AppState>, kind: String, files: Vec<S
     std::thread::spawn(move || {
         let st = app.state::<AppState>();
         let gf = game_filter::load(&dir);
-        let ctx = tester::Ctx { dir: &dir, runner: &st.runner, cancel: &st.cancel, game_vars: game_filter::vars(&gf) };
+        let ctx = tester::Ctx { dir: &dir, runner: &st.runner, cancel: &st.cancel, game_vars: game_filter::vars(&gf), addons: st.settings.lock().unwrap().addons.clone() };
         let emit_app = app.clone();
         let run = tester::run(ctx, &kind, files, params, move |r| {
             let _ = emit_app.emit("test-progress", r);
@@ -554,7 +558,7 @@ fn evolve_start(app: AppHandle, state: State<AppState>, kind: String, seeds: Vec
     std::thread::spawn(move || {
         let st = app.state::<AppState>();
         let gf = game_filter::load(&dir);
-        let ctx = tester::Ctx { dir: &dir, runner: &st.runner, cancel: &st.cancel, game_vars: game_filter::vars(&gf) };
+        let ctx = tester::Ctx { dir: &dir, runner: &st.runner, cancel: &st.cancel, game_vars: game_filter::vars(&gf), addons: st.settings.lock().unwrap().addons.clone() };
         let emit_app = app.clone();
         let run = evolve::run(ctx, params, opts, move |r| {
             let _ = emit_app.emit("evolve-progress", r);
@@ -999,9 +1003,8 @@ fn tg_validate(c: &telegram::Config) -> R<()> {
 impl AppState {
     fn tg_start(&self, cfg: telegram::Config) -> R<()> {
         tg_validate(&cfg)?;
+        // Drop дожидается потока приёма: порт свободен сразу.
         self.tg.lock().unwrap().take();
-        // Дать старому слушателю отпустить порт.
-        std::thread::sleep(std::time::Duration::from_millis(120));
         telegram::set_journal(self.tor_work.join("telegram.log"));
         let p = telegram::TgProxy::start(&cfg)?;
         *self.tg.lock().unwrap() = Some(p);
@@ -1777,14 +1780,33 @@ impl AppState {
     }
 
     /// Обновить подписку (`None` — все). Ошибка подписки сохраняется в ней же.
+    ///
+    /// Скачивание идёт без замка настроек (это до 25 с на подписку), а итог
+    /// ложится на свежие настройки только по этим подпискам: правки, сделанные за
+    /// это время в окне, через MCP или фоном, не теряются. Работающий Xray
+    /// перезапускается, только если изменились серверы или выбранный.
     fn xray_update_subs(&self, only: Option<&str>) -> Vec<String> {
         let proxy = proxy_port_if_running(self);
-        let mut cfg = self.settings.lock().unwrap().xray.clone();
+        let subs: Vec<(String, String)> = self
+            .settings
+            .lock()
+            .unwrap()
+            .xray
+            .subs
+            .iter()
+            .filter(|s| only.is_none_or(|o| o == s.id))
+            .map(|s| (s.id.clone(), s.url.clone()))
+            .collect();
+        let fetched: Vec<_> = subs.into_iter().map(|(id, url)| (id, xray::fetch_sub(&url, proxy))).collect();
         let mut notes = Vec::new();
-        let ids: Vec<String> = cfg.subs.iter().filter(|s| only.is_none_or(|o| o == s.id)).map(|s| s.id.clone()).collect();
-        for id in ids {
-            let url = cfg.subs.iter().find(|s| s.id == id).map(|s| s.url.clone()).unwrap_or_default();
-            match xray::fetch_sub(&url, proxy) {
+        let mut cfg = self.settings.lock().unwrap().xray.clone();
+        let before = (cfg.servers.clone(), cfg.selected.clone());
+        for (id, res) in fetched {
+            // Подписку удалили, пока она скачивалась.
+            if !cfg.subs.iter().any(|s| s.id == id) {
+                continue;
+            }
+            match res {
                 Ok((servers, info, errs)) => {
                     let n = servers.len();
                     xray::apply_sub(&mut cfg, &id, servers);
@@ -1809,8 +1831,18 @@ impl AppState {
                 }
             }
         }
-        if let Err(e) = self.xray_save(cfg) {
-            notes.push(e);
+        let changed = (&cfg.servers, &cfg.selected) != (&before.0, &before.1);
+        if changed && self.xray.lock().unwrap().is_some() {
+            if let Err(e) = self.xray_start(cfg) {
+                notes.push(e);
+            }
+        } else {
+            // Только подписки, серверы и выбранный: остальное могли поменять за время скачивания.
+            self.update(|s| {
+                s.xray.subs = cfg.subs;
+                s.xray.servers = cfg.servers;
+                s.xray.selected = cfg.selected;
+            });
         }
         notes
     }
@@ -1926,14 +1958,14 @@ fn xray_add(state: State<AppState>, text: String) -> R<XrayAdded> {
 
 #[tauri::command(async)]
 fn xray_sub_update(state: State<AppState>, id: Option<String>) -> R<XrayStatus> {
-    let notes = state.xray_update_subs(id.as_deref());
+    // Ошибки подписок сохраняются в них самих и видны в статусе.
+    state.xray_update_subs(id.as_deref());
     if id.is_some() {
         let err = state.settings.lock().unwrap().xray.subs.iter().find(|s| Some(&s.id) == id.as_ref()).and_then(|s| s.error.clone());
         if let Some(e) = err.filter(|e| !e.starts_with(&tr!("пропущено", "lines skipped"))) {
             return Err(e);
         }
     }
-    let _ = notes;
     Ok(xray_status_of(&state))
 }
 
@@ -1969,9 +2001,8 @@ fn xray_server_remove(state: State<AppState>, id: String) -> R<XrayStatus> {
 #[tauri::command(async)]
 fn xray_test(state: State<AppState>) -> R<XrayStatus> {
     let dir = state.xray_dir.clone().ok_or_else(|| tr!("В этой сборке нет Xray", "This build has no Xray"))?;
-    if state.xray_speed_testing.load(Ordering::SeqCst) || state.xray_testing.swap(true, Ordering::SeqCst) {
-        return Err(tr!("проверка уже идёт", "a test is already running"));
-    }
+    let _job = state.xray_job.try_lock().map_err(|_| tr!("проверка уже идёт", "a test is already running"))?;
+    state.xray_testing.store(true, Ordering::SeqCst);
     let (cfg, srv) = {
         let s = state.settings.lock().unwrap();
         (s.xray.clone(), s.srvdpi.clone())
@@ -2049,9 +2080,8 @@ const SPEED_SECS: u32 = 8;
 #[tauri::command(async)]
 fn xray_speed(state: State<AppState>, ids: Option<Vec<String>>) -> R<XrayStatus> {
     let dir = state.xray_dir.clone().ok_or_else(|| tr!("В этой сборке нет Xray", "This build has no Xray"))?;
-    if state.xray_testing.load(Ordering::SeqCst) || state.xray_speed_testing.swap(true, Ordering::SeqCst) {
-        return Err(tr!("проверка уже идёт", "a test is already running"));
-    }
+    let _job = state.xray_job.try_lock().map_err(|_| tr!("проверка уже идёт", "a test is already running"))?;
+    state.xray_speed_testing.store(true, Ordering::SeqCst);
     state.xray_speed_stop.store(false, Ordering::SeqCst);
     let cfg = state.settings.lock().unwrap().xray.clone();
     let pings = state.xray_pings.lock().unwrap().clone();
@@ -2489,8 +2519,9 @@ fn settings_import(app: AppHandle, state: State<AppState>, text: String) -> R<()
 #[tauri::command(async)]
 fn open_path(path: String) -> R<()> {
     let p = PathBuf::from(&path);
-    if !p.exists() {
-        return Err(tr!("путь не найден", "path not found"));
+    // Только папки: explorer.exe с путём к .exe или .lnk запустил бы его (с правами приложения).
+    if !p.is_dir() {
+        return Err(tr!("это не папка", "not a folder"));
     }
     util::spawn_detached("explorer.exe", &[&path]).map_err(|e| e.to_string())
 }
@@ -3035,8 +3066,25 @@ fn on_tray_menu(app: &AppHandle, id: &str) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Рантайм для команд. Синхронные тела `#[tauri::command(async)]` выполняются
+/// прямо на его рабочих потоках, а по умолчанию их столько, сколько ядер: пара
+/// долгих команд (проверка серверов Xray, поиск мостов, скан SNI, подписки)
+/// останавливала все остальные вызовы из окна. Потоков с запасом — простаивающие
+/// почти ничего не стоят.
+fn ipc_runtime() {
+    match tokio::runtime::Builder::new_multi_thread().worker_threads(32).thread_name("ipc").enable_all().build() {
+        Ok(rt) => {
+            tauri::async_runtime::set(rt.handle().clone());
+            // Рантайм живёт до конца процесса.
+            std::mem::forget(rt);
+        }
+        Err(e) => eprintln!("tokio runtime: {e}"),
+    }
+}
+
 pub fn run() {
     util::log_panics();
+    ipc_runtime();
     #[cfg(windows)]
     util::kill_children_on_exit();
     let start_in_tray = std::env::args().any(|a| a == "--tray");
@@ -3047,13 +3095,28 @@ pub fn run() {
             let settings = settings::load(&config_dir);
             i18n::set_lang(&settings.language);
 
-            // Встроенный zapret: развернуть/обновить из ресурсов в папку данных.
+            // Всё, что запускается с правами администратора (winws2 и служба под SYSTEM,
+            // tor, xray, их конфиги), — в %ProgramData%\digital-bypass, куда может писать
+            // только администратор. Без прав — по-старому в папке данных: тогда приложение
+            // только показывает состояние и ничего не запускает.
+            let local = app.path().app_local_data_dir().ok();
+            let secure_root = secure::admin_dir().map(std::path::Path::to_path_buf);
+            let work_root = secure_root.clone().or_else(|| local.clone());
+
+            // Встроенный zapret: развернуть/обновить из ресурсов.
             let mut bundle_error = None;
-            let bundled_dir = match (app.path().resource_dir(), app.path().app_local_data_dir()) {
-                (Ok(res), Ok(local)) => {
-                    let dst = bundled::target_root(&local);
+            let bundled_dir = match (app.path().resource_dir(), work_root.as_ref()) {
+                (Ok(res), Some(root)) => {
+                    let dst = bundled::target_root(root);
+                    let fresh = !zapret_dir::is_valid(&dst);
                     if let Err(e) = bundled::ensure(&bundled::resource_root(&res), &dst) {
                         bundle_error = Some(e);
+                    }
+                    // Переезд из папки данных: свои списки, game filter и режим ipset — с собой.
+                    if fresh && secure_root.is_some() {
+                        if let Some(old) = local.as_ref().map(|l| bundled::target_root(l)) {
+                            bundled::migrate_user_files(&old, &dst);
+                        }
                     }
                     zapret_dir::is_valid(&dst).then_some(dst)
                 }
@@ -3087,7 +3150,7 @@ pub fn run() {
                 mcp: Mutex::new(None),
                 mcp_error: Mutex::new(None),
                 tor_dir: tor::find_dir(app.path().resource_dir().ok().as_deref()),
-                tor_work: app.path().app_local_data_dir().unwrap_or_else(|_| config_dir_tor.clone()),
+                tor_work: secure_root.as_ref().map(|r| r.join("work")).or(local).unwrap_or_else(|| config_dir_tor.clone()),
                 tor: Mutex::new(None),
                 tor_finding: AtomicBool::new(false),
                 tor_find_cancel: AtomicBool::new(false),
@@ -3105,6 +3168,7 @@ pub fn run() {
                 xray_pings: Mutex::new(std::collections::HashMap::new()),
                 xray_speed_testing: AtomicBool::new(false),
                 xray_speed_stop: AtomicBool::new(false),
+                xray_job: Mutex::new(()),
                 xray_speeds: Mutex::new(std::collections::HashMap::new()),
                 mcp_trial: Mutex::new(None),
                 srvdpi: Mutex::new(None),
@@ -3139,6 +3203,26 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+
+            // Паника завершает процесс сразу (panic = "abort"): вернуть системный
+            // прокси и DNS адаптера. try_lock — замок мог держать упавший поток.
+            {
+                let h = app.handle().clone();
+                util::on_crash(move || {
+                    let st = h.state::<AppState>();
+                    let Ok(s) = st.settings.try_lock() else { return };
+                    let (prev, port, stub) = (s.proxy_prev.clone(), s.proxy.port, s.dns_stub.clone());
+                    drop(s);
+                    if let Some(p) = prev {
+                        let _ = proxy::system_restore(&p, port);
+                    }
+                    if let Some(c) = stub {
+                        if winapi::is_admin() {
+                            let _ = dns::stub_restore(&c);
+                        }
+                    }
+                });
+            }
 
             // Прокси и DoH-резолвер не зависят от папки zapret.
             {
@@ -3203,6 +3287,17 @@ pub fn run() {
                         let s = st.settings.lock().unwrap();
                         (s.last_enabled, s.mode.clone())
                     };
+                    // Служба от прежней версии запускает winws2 из старой папки, куда может
+                    // писать обычный пользователь, — переставить её на текущую сборку.
+                    if mode == "service" && winapi::is_admin() && service::exe_path(service::NAME).is_some_and(|p| !p.starts_with(&dir)) {
+                        if let Err(e) = st.apply() {
+                            let _ = handle.emit("error", e);
+                        }
+                    }
+                    // Задача автозапуска от прежней установки — на текущий exe.
+                    if winapi::is_admin() {
+                        autostart::refresh();
+                    }
                     if last && mode == "process" && winapi::is_admin() && !st.runner.status().running {
                         if let Err(e) = st.apply() {
                             let _ = handle.emit("error", e);
@@ -3228,6 +3323,18 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(29 * 60));
             });
 
+            // zapret2 для серверов работает по IP: адреса серверов за доменами (CDN,
+            // подписки) меняются — перерезолвить. winws2 перезапускается, только если
+            // адреса изменились.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(15 * 60));
+                let st = handle.state::<AppState>();
+                if st.srvdpi.lock().unwrap().is_some() {
+                    st.srvdpi_refresh();
+                }
+            });
+
             // Включение по сети: следить за сменой подключений.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -3242,6 +3349,10 @@ pub fn run() {
                         *st.net_names.lock().unwrap() = netrules::current();
                         if st.net_apply() {
                             net_changed(&handle);
+                        }
+                        // В другой сети DNS может отдавать серверам другие адреса.
+                        if st.srvdpi.lock().unwrap().is_some() {
+                            st.srvdpi_refresh();
                         }
                         let _ = handle.emit("net-changed", ());
                     }

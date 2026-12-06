@@ -7,7 +7,6 @@ use std::os::windows::process::CommandExt;
 /// CREATE_NO_WINDOW: дочерние консольные процессы без мигающих окон.
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Команда без консольного окна.
 /// Поместить само приложение в Job Object, который при закрытии завершает всех
 /// участников. Запущенные нами xray, tor, lyrebird, winws2 попадают в него сами
 /// (дочерние процессы наследуют задание): если приложение упадёт, Windows их
@@ -52,6 +51,15 @@ pub fn spawn_detached(program: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> st
 
 /// Паника в release (panic = abort) закрывает приложение молча — пишем
 /// причину и место в `%LOCALAPPDATA%\dev.digitalbombyx.digitalbypass\crash.log`.
+static ON_CRASH: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Что сделать при панике перед аварийным завершением (`panic = "abort"`):
+/// вернуть системный прокси и DNS адаптера, иначе до следующего запуска
+/// интернет указывает на мёртвый адрес.
+pub fn on_crash(f: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_CRASH.set(Box::new(f));
+}
+
 pub fn log_panics() {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -62,14 +70,28 @@ pub fn log_panics() {
             use std::io::Write;
             let _ = f.write_all(line.as_bytes());
         }
+        if let Some(f) = ON_CRASH.get() {
+            f();
+        }
         prev(info);
     }));
 }
 
+/// Команда без консольного окна.
 pub fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(program);
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+/// curl.exe без окна и без чужих настроек. `-q` (обязательно первым) не даёт
+/// читать `.curlrc`/`_curlrc` пользователя: приложение работает с правами
+/// администратора, а такой файл может включить `insecure`, свой `proxy` или
+/// `output` в любой файл. Протоколы — только http и https, и для редиректов.
+pub fn curl() -> Command {
+    let mut cmd = hidden(system32("curl.exe"));
+    cmd.args(["-q", "--proto", "=http,https", "--proto-redir", "=http,https"]);
     cmd
 }
 
@@ -146,9 +168,13 @@ fn fetch_req(name: &str, url: &str, timeout: u32, proxy: Option<u16>, ua: Option
     let host = url.split("://").nth(1).and_then(|r| r.split(['/', '?']).next()).unwrap_or(url).to_string();
     let mut reasons = Vec::new();
     let routes = fetch_routes(proxy);
-    let hdr = std::env::temp_dir().join(format!("digital-bypass-hdr-{}-{}.txt", std::process::id(), now_secs() ^ url.len() as u64));
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err(crate::tr!("{name}: адрес должен начинаться с http:// или https://", "{name}: the address must start with http:// or https://"));
+    }
+    // Заголовки — в файл со случайным именем в защищённой папке (curl пишет его с правами администратора).
+    let hdr = crate::secure::tmp_path("hdr", "txt");
     for via in routes {
-        let mut cmd = hidden(system32("curl.exe"));
+        let mut cmd = curl();
         cmd.args(["-sSL", "-m", &timeout.to_string(), "-w", "\n%{http_code}", "-D"]).arg(&hdr);
         if let Some(u) = ua {
             cmd.args(["-A", u]);
@@ -159,7 +185,7 @@ fn fetch_req(name: &str, url: &str, timeout: u32, proxy: Option<u16>, ua: Option
         if let Some((ct, body)) = post {
             cmd.args(["-H", &format!("Content-Type: {ct}"), "--data-binary", body]);
         }
-        let out = cmd.arg(url).output().map_err(|e| format!("curl.exe: {e}"))?;
+        let out = cmd.arg("--").arg(url).output().map_err(|e| format!("curl.exe: {e}"))?;
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         let (body, code) = text.rsplit_once('\n').unwrap_or(("", text.as_str()));
         let http: u16 = code.trim().parse().unwrap_or(0);

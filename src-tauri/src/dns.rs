@@ -628,6 +628,11 @@ fn netsh(args: &[String]) -> Result<String, String> {
     }
 }
 
+/// Только адаптеры (GetAdaptersAddresses), без запуска netsh.
+pub fn adapters() -> Vec<Adapter> {
+    sys::adapters()
+}
+
 pub fn info() -> Info {
     let enc = netsh(&["dns".into(), "show".into(), "encryption".into()]);
     Info {

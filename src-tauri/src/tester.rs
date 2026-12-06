@@ -157,9 +157,8 @@ fn is_unsupported(exit: i32, text: &str) -> bool {
 fn check_standard(t: &Target, timeout: u32) -> TargetResult {
     let mut r = TargetResult { key: t.key.clone(), kind: "url".into(), ..Default::default() };
     if let Some(url) = &t.url {
-        let curl = crate::util::system32("curl.exe");
         for (label, extra) in TLS_TESTS {
-            let out = crate::util::hidden(&curl)
+            let out = crate::util::curl()
                 .args(["-I", "-s", "-m", &timeout.to_string()])
                 .args(["--connect-timeout", &timeout.min(2).to_string()])
                 .args(["-o", "NUL", "-w", "%{http_code}", "--show-error"])
@@ -214,10 +213,9 @@ fn check_standard(t: &Target, timeout: u32) -> TargetResult {
 fn check_dpi(t: &Target, timeout: u32, payload: &Path) -> TargetResult {
     let mut r = TargetResult { key: t.key.clone(), kind: "dpi".into(), ..Default::default() };
     let host = t.dpi_host.clone().unwrap_or_default();
-    let curl = crate::util::system32("curl.exe");
     let mut details = Vec::new();
     for (label, extra) in TLS_TESTS {
-        let out = crate::util::hidden(&curl)
+        let out = crate::util::curl()
             .args(["--range", &format!("0-{}", DPI_RANGE_BYTES - 1), "-m", &timeout.to_string()])
             .args(["--connect-timeout", &timeout.min(3).to_string()])
             .args(["-w", "%{http_code} %{size_upload} %{size_download} %{time_total}", "-o", "NUL", "-X", "POST"])
@@ -315,7 +313,7 @@ fn write_payload() -> Result<PathBuf, String> {
         x ^= x << 17;
         chunk.copy_from_slice(&x.to_le_bytes()[..chunk.len()]);
     }
-    let p = std::env::temp_dir().join("digital-bypass-dpi-payload.bin");
+    let p = crate::secure::tmp_path("dpi-payload", "bin");
     std::fs::write(&p, buf).map_err(|e| e.to_string())?;
     Ok(p)
 }
@@ -358,6 +356,8 @@ pub struct Ctx<'a> {
     pub runner: &'a crate::runner::Runner,
     pub cancel: &'a AtomicBool,
     pub game_vars: (String, String),
+    /// Дополнения пользователя: стратегия, работавшая до теста, возвращается с ними.
+    pub addons: crate::addons::Addons,
 }
 
 /// Подготовленный стенд: цели, payload, ipset — для серии проверок
@@ -446,7 +446,8 @@ impl Bench {
             let _ = std::fs::remove_file(p);
         }
         if let Some(file) = &self.prior {
-            if let Ok(args) = crate::strategy::build_args(ctx.dir, file, &self.vars) {
+            if let Ok(mut args) = crate::strategy::build_args(ctx.dir, file, &self.vars) {
+                crate::addons::apply(&mut args, ctx.dir, &ctx.addons);
                 let _ = ctx.runner.start(ctx.dir, file, &args);
             }
         }

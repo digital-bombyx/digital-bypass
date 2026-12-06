@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Conflict {
     /// dpi | vpn | antivirus
     pub kind: &'static str,
@@ -64,6 +64,21 @@ pub fn antivirus_from(names: &str) -> Vec<Conflict> {
         .filter(|n| !n.is_empty() && !n.to_ascii_lowercase().contains("defender"))
         .map(|n| Conflict { kind: "antivirus", name: n.to_string(), note: note("antivirus") })
         .collect()
+}
+
+/// `detect` раз в минуту, не чаще: tasklist и PowerShell — около секунды.
+pub fn detect_cached() -> Vec<Conflict> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, Vec<Conflict>)>> = Mutex::new(None);
+    if let Some((t, v)) = CACHE.lock().unwrap().as_ref() {
+        if t.elapsed() < Duration::from_secs(60) {
+            return v.clone();
+        }
+    }
+    let v = detect();
+    *CACHE.lock().unwrap() = Some((Instant::now(), v.clone()));
+    v
 }
 
 pub fn detect() -> Vec<Conflict> {

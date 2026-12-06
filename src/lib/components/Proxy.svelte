@@ -258,7 +258,7 @@
       <div class="opt">
         <div>
           <div class="label">{t("системный прокси", "system proxy")}</div>
-          <div class="hint faint mono">{t("прописать в Windows; при выключении вернуть как было", "set in Windows; restored when turned off")}</div>
+          <div class="hint faint mono">{t("прописать в Windows; при выключении вернуть как было. Приложения из Microsoft Store к прокси на 127.0.0.1 не ходят (изоляция loopback)", "set in Windows; restored when turned off. Microsoft Store apps cannot reach a proxy on 127.0.0.1 (loopback isolation)")}</div>
         </div>
         <Switch checked={cfg.system} disabled={app.busy} onchange={(v) => change({ system: v })} />
       </div>
@@ -405,7 +405,7 @@
           <div class="label"><Wifi size={11} /> {t("раздача в локальную сеть", "share on local network")}</div>
           <div class="hint faint mono">{t("телефон в той же Wi-Fi пользуется обходом этого ПК", "a phone on the same Wi-Fi uses this PC's bypass")}</div>
         </div>
-        <Switch checked={cfg.lan} disabled={app.busy || (cfg.lan === false && !authOk)} onchange={(v) => change({ lan: v })} />
+        <Switch checked={cfg.lan} disabled={app.busy || (cfg.lan === false && (!authOk || !cfg.user))} onchange={(v) => change({ lan: v })} />
       </div>
       {#if cfg.lan}
         <div class="kv mono">
@@ -428,7 +428,7 @@
       {/if}
       <div class="auth">
         <div class="label"><KeyRound size={11} /> {t("логин и пароль", "user and password")}</div>
-        <div class="hint faint mono">{t("для устройств из сети; с этого ПК не спрашивается. Пусто — без пароля", "for network devices; not asked on this PC. Empty — no password")}</div>
+        <div class="hint faint mono">{t("для устройств из сети, обязательны для раздачи; с этого ПК не спрашиваются", "for network devices, required for sharing; not asked on this PC")}</div>
         <div class="creds">
           <input class="input" placeholder={t("логин", "user")} autocomplete="off" bind:value={cfg.user} disabled={app.busy} />
           <input class="input" placeholder={t("пароль", "password")} autocomplete="off" type={showPass ? "text" : "password"} bind:value={cfg.pass} disabled={app.busy} />
@@ -437,8 +437,8 @@
         </div>
         {#if !authOk}
           <div class="err mono">{t("Нужны и логин, и пароль; в логине без «:».", "Both user and password are required; no ':' in the user.")}</div>
-        {:else if cfg.lan && !cfg.user}
-          <div class="note mono"><ShieldAlert size={12} /> {t("Без пароля прокси доступен любому устройству в этой сети.", "Without a password any device on this network can use the proxy.")}</div>
+        {:else if !cfg.user}
+          <div class="note mono"><ShieldAlert size={12} /> {t("Сначала задайте логин и пароль: без них раздача не включится — иначе прокси открыт любому устройству в сети.", "Set a user and password first: sharing will not turn on without them, or the proxy would be open to any device on the network.")}</div>
         {/if}
         <div class="hint faint mono">{t("Встроенный прокси Wi-Fi на Android пароль не передаёт — браузер спросит его сам; приложения с SOCKS5 (Telegram, v2rayNG) принимают логин и пароль.", "Android's built-in Wi-Fi proxy does not send a password — the browser will ask for it; SOCKS5 apps (Telegram, v2rayNG) accept user and password.")}</div>
       </div>

@@ -13,13 +13,22 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const PROTOCOL: &str = "2025-06-18";
 const MAX_BODY: usize = 1 << 20;
+/// Строка запроса или заголовка — не длиннее, заголовков — не больше: без лимита
+/// любой локальный процесс без токена занял бы память приложения.
+const MAX_LINE: u64 = 8 * 1024;
+const MAX_HEADERS: usize = 100;
+/// Одновременных соединений (на каждое — поток).
+const MAX_CONNS: usize = 16;
+/// Настройки прокси, которые ИИ может менять. Остальное (LAN, системный прокси,
+/// порт, логин, свой Worker, правила) — только из приложения.
+const PROXY_OPTIONS: &[&str] = &["split", "unit", "chunk", "positions", "disorder", "oob", "auto", "auto_timeout", "doh", "ipv6", "log", "rcvbuf"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -40,9 +49,8 @@ impl Default for Settings {
 }
 
 pub fn new_token() -> String {
-    let mut b = [0u8; 24];
-    let _ = getrandom::getrandom(&mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    // Без случайных чисел токен не выдаём: нулевой угадывается.
+    crate::secure::rand_hex(24)
 }
 
 pub struct Server {
@@ -66,14 +74,21 @@ pub fn start(app: AppHandle, s: &Settings) -> R<Server> {
     let stop = Arc::new(AtomicBool::new(false));
     let token = s.token.clone();
     let st = stop.clone();
+    let conns = Arc::new(AtomicUsize::new(0));
     let accept = std::thread::spawn(move || {
         while !st.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((c, _)) => {
-                    let (app, token) = (app.clone(), token.clone());
+                    if conns.load(Ordering::SeqCst) >= MAX_CONNS {
+                        drop(c);
+                        continue;
+                    }
+                    conns.fetch_add(1, Ordering::SeqCst);
+                    let (app, token, conns) = (app.clone(), token.clone(), conns.clone());
                     std::thread::spawn(move || {
                         let _ = c.set_nonblocking(false);
                         let _ = serve(&token, c, &|req: &Value| handle(&app, req));
+                        conns.fetch_sub(1, Ordering::SeqCst);
                     });
                 }
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),
@@ -102,14 +117,17 @@ fn serve(token: &str, c: TcpStream, handler: &dyn Fn(&Value) -> Option<Value>) -
     c.set_read_timeout(Some(Duration::from_secs(30)))?;
     let mut r = BufReader::new(c.try_clone()?);
     let mut line = String::new();
-    r.read_line(&mut line)?;
+    (&mut r).take(MAX_LINE).read_line(&mut line)?;
     let mut parts = line.split_whitespace();
     let (method, path) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
     let (mut len, mut auth, mut origin) = (0usize, String::new(), None::<String>);
-    loop {
+    for n in 0.. {
         let mut h = String::new();
-        if r.read_line(&mut h)? == 0 || h.trim().is_empty() {
+        if (&mut r).take(MAX_LINE).read_line(&mut h)? == 0 || h.trim().is_empty() {
             break;
+        }
+        if n >= MAX_HEADERS || !h.ends_with('\n') {
+            return respond(&c, "431 Request Header Fields Too Large", "text/plain", b"headers too large");
         }
         if let Some((k, v)) = h.split_once(':') {
             match k.trim().to_ascii_lowercase().as_str() {
@@ -312,7 +330,7 @@ fn tools() -> Vec<Value> {
     vec![
         tool("get_status", "Current state: zapret2 (running, strategy, mode, errors), bypass proxy, Telegram proxy, DoH resolver, Tor, Xray, per-network rule, admin rights, whether changes are allowed, pending trial changes, and possible_conflicts (other DPI bypass tools, VPN clients, third-party antivirus) — a common reason why 'it is on but does not work'.", json!({}), &[]),
         tool("diagnose_site", "Why a site does not open: compares system DNS with DoH, tries TCP and TLS to each address (twice), detects DNS spoofing / DPI on the site name / IP blocking, the DPI stage (request or server reply) and whether splitting the ClientHello helps. Returns a verdict and concrete advice. Read-only, ~5-20 s.", json!({"domain": dom}), &["domain"]),
-        tool("find_zapret_strategy", "Find a zapret2 strategy that opens a given site: runs winws2 with each strategy and checks HTTPS to the site. Strategies that did best in the last full test go first; stops after `want` fully working ones. Needs admin rights; takes from 30 s to a few minutes. If the domain is not in the zapret lists it must be added (add_to_list, needs 'allow changes'). With apply=true the best strategy is selected and zapret2 is turned on.", json!({
+        tool("find_zapret_strategy", "Find a zapret2 strategy that opens a given site: runs winws2 with each strategy and checks HTTPS to the site. Strategies that did best in the last full test go first; stops after `want` fully working ones. Needs admin rights and 'allow changes' (it stops the user's zapret2 while testing); takes from 30 s to a few minutes. If the domain is not in the zapret lists it is added first (add_to_list). With apply=true the best strategy is selected and zapret2 is turned on.", json!({
             "domain": dom,
             "add_to_list": {"type":"boolean","description":"Add the domain to list-general-user.txt if it is not covered (default true)"},
             "apply": {"type":"boolean","description":"Select the best strategy and enable zapret2 (default false)"},
@@ -367,6 +385,21 @@ fn need_changes(st: &AppState) -> R<()> {
     } else {
         Err("Changes are disabled. Ask the user to enable 'Allow changes' in digital-bypass → Settings → MCP, or tell them what to change by hand.".into())
     }
+}
+
+/// Настройки прокси без секретов: логин, пароль и адрес с ключом своего Worker
+/// не уходят ИИ-клиенту (а через него — в облако провайдера).
+fn proxy_public(cfg: &crate::proxy::Config) -> Value {
+    let mut v = to_value(cfg);
+    if let Some(o) = v.as_object_mut() {
+        let auth = !cfg.user.is_empty();
+        o.remove("user");
+        o.remove("pass");
+        o.insert("auth".into(), json!(auth));
+        let worker = !cfg.worker.host.is_empty();
+        o.insert("worker".into(), json!({"configured": worker}));
+    }
+    v
 }
 
 fn to_value<T: Serialize>(v: T) -> Value {
@@ -449,14 +482,14 @@ pub fn call(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
                 "tor": {"running": tor.status.running, "connected": tor.status.ready, "bootstrap_percent": tor.status.percent, "socks": format!("127.0.0.1:{}", tor.config.socks_port), "transport": tor.config.transport, "domains_through_tor": tor.domains, "tor_scope": tor.tor_scope, "tor_ru_direct": tor.tor_ru_direct},
                 "admin": ov.admin,
                 "zapret2": {"status": to_value(&ov.status), "selected_strategy": ov.selected, "mode": ov.mode, "build_found": ov.dir.is_some(), "testing": ov.testing},
-                "proxy": {"running": px.stats.running, "address": format!("127.0.0.1:{}", px.config.port), "config": to_value(&px.config), "stats": to_value(&px.stats)},
+                "proxy": {"running": px.stats.running, "address": format!("127.0.0.1:{}", px.config.port), "config": proxy_public(&px.config), "stats": to_value(&px.stats)},
                 "telegram_proxy": {"running": tg.stats.running, "port": tg.config.port},
                 "doh_resolver": to_value(&stub),
                 "network_rule": to_value(&net),
                 "mcp_allow_changes": mcp.allow_changes,
                 "mcp_rollback": mcp.rollback,
                 "pending_trial": to_value(crate::trial::view(&st)),
-                "possible_conflicts": to_value(crate::conflicts::detect()),
+                "possible_conflicts": to_value(crate::conflicts::detect_cached()),
             }))
         }
         "diagnose_site" => {
@@ -531,15 +564,15 @@ pub fn call(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
             let opts = a.get("options").and_then(|o| o.as_object()).ok_or("options object is required")?;
             let mut cur = to_value(st.settings.lock().unwrap().proxy.clone());
             for (k, v) in opts {
-                if k == "rules" || k == "user" || k == "pass" {
-                    return Err(format!("'{k}' cannot be changed here (use add_domains_to_list / the app)"));
+                if !PROXY_OPTIONS.contains(&k.as_str()) {
+                    return Err(format!("'{k}' cannot be changed here. Allowed: {}. Lists — add_domains_to_list; the rest only in the app.", PROXY_OPTIONS.join(", ")));
                 }
                 cur[k] = v.clone();
             }
             let cfg: crate::proxy::Config = serde_json::from_value(cur).map_err(|e| e.to_string())?;
             let r = crate::proxy_set_config(app.clone(), app.state(), cfg)?;
             notify(app);
-            Ok(json!({"running": r.stats.running, "config": to_value(&r.config)}))
+            Ok(json!({"running": r.stats.running, "config": proxy_public(&r.config)}))
         }
         "add_domains_to_list" => {
             need_changes(&st)?;
@@ -720,9 +753,10 @@ fn find_strategy(app: &AppHandle, a: &Value) -> Result<Value, String> {
     let apply = a.get("apply").and_then(|v| v.as_bool()).unwrap_or(false);
     let want = a.get("want").and_then(|v| v.as_u64()).unwrap_or(1).clamp(1, 30) as usize;
     let timeout = a.get("timeout").and_then(|v| v.as_u64()).unwrap_or(4).clamp(2, 15) as u32;
-    if apply {
-        need_changes(&st)?;
-    }
+    // Подбор останавливает zapret пользователя и на минуты перебирает стратегии:
+    // это изменение сети, даже если итог не применяется.
+    need_changes(&st)?;
+    let _ = apply;
     let mut added = false;
     if !in_lists(&crate::lists::bypass_domains(&dir), &domain) {
         if !add {
@@ -744,7 +778,7 @@ fn find_strategy(app: &AppHandle, a: &Value) -> Result<Value, String> {
             files.sort_by_key(|f| std::cmp::Reverse(score(f)));
         }
         let gf = crate::game_filter::load(&dir);
-        let ctx = crate::tester::Ctx { dir: &dir, runner: &st.runner, cancel: &st.cancel, game_vars: crate::game_filter::vars(&gf) };
+        let ctx = crate::tester::Ctx { dir: &dir, runner: &st.runner, cancel: &st.cancel, game_vars: crate::game_filter::vars(&gf), addons: st.settings.lock().unwrap().addons.clone() };
         let params = crate::tester::Params { timeout, parallel: 3 };
         let bench = crate::tester::Bench::open_urls(&ctx, params, vec![(domain.clone(), format!("https://{domain}/"))])?;
         let mut rows = Vec::new();

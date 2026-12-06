@@ -367,7 +367,12 @@ impl Drop for Tor {
 
 fn supervise(sh: &Arc<Shared>, cfg: &Config, tor_dir: &Path, work_dir: &Path, data_dir: &Path, tiers: &[Tier], proxy: Option<u16>) {
     let auto = cfg.transport == "auto";
-    for (i, tier) in tiers.iter().enumerate() {
+    // Ступень, которая уже подключалась и потом оборвалась, перезапускаем (до
+    // `MAX_RESTARTS` раз подряд), а не переходим к следующей — она хуже.
+    const MAX_RESTARTS: u32 = 3;
+    let (mut i, mut restarts) = (0usize, 0u32);
+    while i < tiers.len() {
+        let tier = &tiers[i];
         if sh.stop.load(Ordering::SeqCst) {
             return;
         }
@@ -430,6 +435,7 @@ fn supervise(sh: &Arc<Shared>, cfg: &Config, tor_dir: &Path, work_dir: &Path, da
             });
         }
         let (mut best, mut since) = (0u8, Instant::now());
+        let mut dropped = false;
         loop {
             std::thread::sleep(Duration::from_millis(300));
             if sh.stop.load(Ordering::SeqCst) {
@@ -446,6 +452,11 @@ fn supervise(sh: &Arc<Shared>, cfg: &Config, tor_dir: &Path, work_dir: &Path, da
             let exited = sh.child.lock().unwrap().as_mut().map(|c| c.try_wait().ok().flatten().is_some()).unwrap_or(true);
             if exited {
                 READY_PORT.store(0, Ordering::SeqCst);
+                dropped = best == 100;
+                // Долго работала — счётчик обрывов сначала.
+                if sh.started.lock().unwrap().is_some_and(|t| t.elapsed() > Duration::from_secs(600)) {
+                    restarts = 0;
+                }
                 let quick = sh.started.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(10));
                 let mut err = sh.error.lock().unwrap();
                 if err.is_none() || quick {
@@ -468,9 +479,17 @@ fn supervise(sh: &Arc<Shared>, cfg: &Config, tor_dir: &Path, work_dir: &Path, da
         }
         sh.kill();
         READY_PORT.store(0, Ordering::SeqCst);
+        if dropped && restarts < MAX_RESTARTS && !sh.stop.load(Ordering::SeqCst) {
+            restarts += 1;
+            sh.push_log(format!("--- {}: connection lost, restarting ({restarts}/{MAX_RESTARTS}) ---", tier.name));
+            std::thread::sleep(Duration::from_secs(3));
+            continue;
+        }
         if !auto {
             return;
         }
+        i += 1;
+        restarts = 0;
     }
     if !sh.stop.load(Ordering::SeqCst) {
         let last = sh.error.lock().unwrap().take().map(|e| format!(" ({e})")).unwrap_or_default();

@@ -148,7 +148,7 @@ https://github.com/user-attachments/assets/5298f432-b7dd-4a0d-b7e6-1d6b9afa2764
    ```
 
    Строка должна совпасть с суммой из релиза (регистр букв не важен). Не совпала — не запускайте файл.
-3. Запустите. Приложение попросит права администратора: они нужны WinDivert, службам, hosts и смене DNS.
+3. Запустите. Приложение попросит права администратора: они нужны WinDivert, службам, hosts и смене DNS. Устанавливается в Program Files, а сборка zapret, Tor и Xray с правами администратора работают из `%ProgramData%\digital-bypass`, куда без прав администратора не записать.
 
 > [!NOTE]
 > Внутри лежат `winws2.exe`, драйвер WinDivert, `tor.exe` и `xray.exe`. Некоторые антивирусы помечают такие файлы как угрозу. Их можно сверить с первоисточниками: `xray.exe` — по [.dgst релиза Xray](https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip.dgst), `winws2` и WinDivert — по контрольным суммам релиза [zapret2](https://github.com/bol-van/zapret2/releases), tor и lyrebird — по [sha256sums-signed-build.txt](https://archive.torproject.org/tor-package-archive/torbrowser/16.0.1/sha256sums-signed-build.txt) (сумма архива Tor Expert Bundle проверяется при сборке).

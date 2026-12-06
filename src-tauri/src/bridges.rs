@@ -221,7 +221,7 @@ mod tempdir {
 
 impl Lyrebird {
     fn start(tor_dir: &Path, proxy: Option<u16>) -> Result<Lyrebird, String> {
-        let state = std::env::temp_dir().join(format!("digital-bypass-pt-{}", std::process::id()));
+        let state = crate::secure::tmp_path("pt", "");
         let _ = std::fs::create_dir_all(&state);
         let mut cmd = crate::util::hidden(tor_dir.join("pluggable_transports").join("lyrebird.exe"));
         cmd.env("TOR_PT_MANAGED_TRANSPORT_VER", "1")
