@@ -124,8 +124,10 @@ pub fn fetch_reason(curl_code: i32, http: u16, timeout: u32) -> String {
     }
 }
 
-/// Скачать внешний источник (curl.exe). Не вышло напрямую и задан `proxy` —
-/// повтор через прокси-обходчик. Ошибка называет источник, адрес и причину.
+/// Скачать внешний источник (curl.exe). Не вышло напрямую — повтор через
+/// прокси-обходчик (`proxy`), системный прокси Windows (VPN в режиме прокси:
+/// curl его сам не видит), запущенные Xray и Tor. Ошибка называет источник,
+/// адрес и причину по каждому пути.
 pub fn fetch(name: &str, url: &str, timeout: u32, proxy: Option<u16>) -> Result<String, String> {
     fetch_full(name, url, timeout, proxy, None).map(|(b, _)| b)
 }
@@ -143,7 +145,7 @@ pub fn fetch_post(name: &str, url: &str, content_type: &str, body: &str, timeout
 fn fetch_req(name: &str, url: &str, timeout: u32, proxy: Option<u16>, ua: Option<&str>, post: Option<(&str, &str)>) -> Result<(String, String), String> {
     let host = url.split("://").nth(1).and_then(|r| r.split(['/', '?']).next()).unwrap_or(url).to_string();
     let mut reasons = Vec::new();
-    let routes: Vec<Option<u16>> = std::iter::once(None).chain(proxy.map(Some)).collect();
+    let routes = fetch_routes(proxy);
     let hdr = std::env::temp_dir().join(format!("digital-bypass-hdr-{}-{}.txt", std::process::id(), now_secs() ^ url.len() as u64));
     for via in routes {
         let mut cmd = hidden(system32("curl.exe"));
@@ -151,8 +153,8 @@ fn fetch_req(name: &str, url: &str, timeout: u32, proxy: Option<u16>, ua: Option
         if let Some(u) = ua {
             cmd.args(["-A", u]);
         }
-        if let Some(p) = via {
-            cmd.args(["-x", &format!("http://127.0.0.1:{p}")]);
+        if let Some((_, x)) = &via {
+            cmd.args(["-x", x]);
         }
         if let Some((ct, body)) = post {
             cmd.args(["-H", &format!("Content-Type: {ct}"), "--data-binary", body]);
@@ -169,15 +171,66 @@ fn fetch_req(name: &str, url: &str, timeout: u32, proxy: Option<u16>, ua: Option
             return Ok((body.to_string(), last));
         }
         let reason = fetch_reason(out.status.code().unwrap_or(-1), http, timeout);
-        reasons.push(if via.is_some() { crate::tr!("через прокси-обходчик: {reason}", "through the bypass proxy: {reason}") } else { reason });
+        reasons.push(match &via {
+            Some((label, _)) => format!("{label}: {reason}"),
+            None => reason,
+        });
     }
     let why = reasons.join("; ");
     Err(crate::tr!("источник недоступен: {name} ({host}) — {why}", "source unavailable: {name} ({host}) — {why}"))
 }
 
+/// Пути скачивания по порядку: напрямую, затем запасные (подпись, адрес для `curl -x`).
+fn fetch_routes(proxy: Option<u16>) -> Vec<Option<(String, String)>> {
+    let mut v: Vec<Option<(String, String)>> = vec![None];
+    let mut add = |label: String, x: String| {
+        if !v.iter().flatten().any(|(_, y)| *y == x) {
+            v.push(Some((label, x)));
+        }
+    };
+    if let Some(p) = proxy {
+        add(crate::tr!("через прокси-обходчик", "through the bypass proxy"), format!("http://127.0.0.1:{p}"));
+    }
+    let sys = crate::proxy::system_current();
+    if sys.enable != 0 {
+        if let Some(x) = sys.server.as_deref().and_then(system_proxy_url) {
+            add(crate::tr!("через системный прокси", "through the system proxy"), x);
+        }
+    }
+    if let Some(p) = crate::xray::ready_port() {
+        add(crate::tr!("через Xray", "through Xray"), format!("http://127.0.0.1:{p}"));
+    }
+    if let Some(p) = crate::tor::ready_port() {
+        add(crate::tr!("через Tor", "through Tor"), format!("socks5h://127.0.0.1:{p}"));
+    }
+    v
+}
+
+/// `ProxyServer` из настроек Windows → адрес для `curl -x`: `host:port` или
+/// `http=…;https=…;socks=…` (берём https, затем http, затем socks).
+fn system_proxy_url(server: &str) -> Option<String> {
+    let server = server.trim();
+    if server.is_empty() {
+        return None;
+    }
+    if !server.contains('=') {
+        return Some(if server.contains("://") { server.to_string() } else { format!("http://{server}") });
+    }
+    let part = |k: &str| server.split(';').find_map(|p| p.trim().strip_prefix(k).map(|v| v.trim().to_string())).filter(|v| !v.is_empty());
+    part("https=").or_else(|| part("http=")).map(|v| format!("http://{v}")).or_else(|| part("socks=").map(|v| format!("socks5h://{v}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_proxy_urls() {
+        assert_eq!(system_proxy_url("127.0.0.1:10809").as_deref(), Some("http://127.0.0.1:10809"));
+        assert_eq!(system_proxy_url("http=1.2.3.4:80;https=1.2.3.4:443").as_deref(), Some("http://1.2.3.4:443"));
+        assert_eq!(system_proxy_url("socks=127.0.0.1:1080").as_deref(), Some("socks5h://127.0.0.1:1080"));
+        assert_eq!(system_proxy_url(" "), None);
+    }
 
     #[test]
     fn fetch_reasons() {
