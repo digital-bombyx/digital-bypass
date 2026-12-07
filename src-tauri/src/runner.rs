@@ -139,7 +139,8 @@ impl Runner {
                         };
                         let code = code.map(|c| crate::tr!(" (код {c})", " (code {c})")).unwrap_or_default();
                         let tail = tail.join("\n");
-                        g.last_error = Some(crate::tr!("winws2 завершился{code}\n{tail}", "winws2 exited{code}\n{tail}").trim().to_string());
+                        let hint = windivert_hint(&tail);
+                        g.last_error = Some(crate::tr!("winws2 завершился{code}\n{tail}{hint}", "winws2 exited{code}\n{tail}{hint}").trim().to_string());
                         g.child = None;
                     }
                 }
@@ -219,6 +220,28 @@ pub(crate) fn pipe_to_log(stream: impl Read + Send + 'static, log: Arc<Mutex<Vec
             l.push_back(line);
         }
     });
+}
+
+/// Подсказка к журналу winws2, если служба драйвера WinDivert отключена. Её
+/// выключают другие программы обхода на том же драйвере, когда закрываются
+/// или удаляются; сам winws2 тогда пишет только «service cannot be started».
+pub(crate) fn windivert_hint(log: &str) -> String {
+    let l = log.to_lowercase();
+    if !(l.contains("windivert") && (l.contains("disabled") || l.contains("отключена"))) {
+        return String::new();
+    }
+    crate::tr!(
+        "\n\nСлужба драйвера WinDivert отключена — обычно это делает другая программа обхода (GoodbyeDPI, AntiDPI, Splat, другая копия zapret). Закройте её, затем в PowerShell от администратора выполните «sc.exe stop WinDivert» и «sc.exe delete WinDivert» и включите снова.",
+        "\n\nThe WinDivert driver service is disabled — usually by another bypass app (GoodbyeDPI, AntiDPI, Splat, another zapret copy). Close it, then in an admin PowerShell run 'sc.exe stop WinDivert' and 'sc.exe delete WinDivert' and turn it on again."
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn windivert_disabled_hint() {
+    let tail = "windivert: error opening filter: The service cannot be started, either because it is disabled or because it has no enabled devices associated with it.";
+    assert!(windivert_hint(tail).contains("WinDivert"));
+    assert!(windivert_hint("windivert: error opening filter: Access is denied.").is_empty());
 }
 
 /// Запись в журнал: настройка Windows меняется и после выхода остаётся (как и у

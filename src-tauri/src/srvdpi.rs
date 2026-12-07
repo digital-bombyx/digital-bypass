@@ -262,7 +262,8 @@ impl Shield {
         if !sh.alive() {
             std::thread::sleep(Duration::from_millis(150));
             let tail = sh.log_tail(6).join("\n");
-            return Err(crate::tr!("winws2 сразу завершился\n{tail}", "winws2 exited immediately\n{tail}").trim().to_string());
+            let hint = crate::runner::windivert_hint(&tail);
+            return Err(crate::tr!("winws2 сразу завершился\n{tail}{hint}", "winws2 exited immediately\n{tail}{hint}").trim().to_string());
         }
         Ok(sh)
     }

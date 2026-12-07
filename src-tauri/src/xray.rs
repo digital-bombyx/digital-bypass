@@ -285,6 +285,11 @@ fn check_or_reject(dir: &Path, path: &Path, entries: &[&Entry], prefix: &str) ->
 
 /// Адаптер TUN: имя, подсеть (адрес адаптера — первый), адрес, на который Windows шлёт DNS.
 pub const TUN_NAME: &str = "digital-bypass";
+
+/// Ошибка запуска входа TUN (адаптер Wintun не создался).
+fn tun_failed(e: &str) -> bool {
+    e.contains("proxyman/inbound") || e.contains("adapter") || e.contains("TUN")
+}
 const TUN_GATEWAY: &str = "172.19.77.1/30";
 const TUN_DNS: &str = "172.19.77.2";
 
@@ -482,7 +487,30 @@ pub struct Xray {
 const LOG_CAP: usize = 300;
 
 impl Xray {
+    /// Запуск. В TUN адаптер Wintun на медленных системах (или рядом с драйвером
+    /// Wintun другой программы) иногда не успевает подняться с первого раза —
+    /// Xray тогда завершается с «failed to start proxy». Со второй попытки обычно
+    /// поднимается: пробуем ещё раз сами.
     pub fn start(cfg: &Config, dir: &Path, work: &Path) -> Result<Xray, String> {
+        match Self::start_once(cfg, dir, work) {
+            Err(e) if cfg.tun && tun_failed(&e) => {
+                std::thread::sleep(Duration::from_secs(2));
+                Self::start_once(cfg, dir, work).map_err(|e| {
+                    if tun_failed(&e) {
+                        crate::tr!(
+                            "{e} — адаптер TUN не создался: закройте программы с режимом TUN (FlClash, Clash, sing-box, v2rayN, OnionHop) и попробуйте снова",
+                            "{e} — the TUN adapter was not created: close apps with a TUN mode (FlClash, Clash, sing-box, v2rayN, OnionHop) and try again"
+                        )
+                    } else {
+                        e
+                    }
+                })
+            }
+            r => r,
+        }
+    }
+
+    fn start_once(cfg: &Config, dir: &Path, work: &Path) -> Result<Xray, String> {
         if cfg.port < 1024 {
             return Err(crate::tr!("порт должен быть от 1024 до 65535", "port must be 1024–65535"));
         }
@@ -554,6 +582,19 @@ impl Xray {
                 return Err(e);
             }
             std::thread::sleep(Duration::from_millis(100));
+        }
+        // Вход TUN стартует после SOCKS/HTTP: ждём адаптер (создание бывает
+        // долгим — Wintun сам ждёт до 15 с) или завершения xray с ошибкой.
+        if cfg.tun {
+            let t1 = Instant::now();
+            while !crate::dns::adapters().iter().any(|a| a.name == TUN_NAME && a.up) && t1.elapsed() < Duration::from_secs(40) {
+                let exited = child.lock().unwrap().as_mut().map(|c| c.try_wait().ok().flatten().is_some()).unwrap_or(true);
+                if exited {
+                    std::thread::sleep(Duration::from_millis(150));
+                    return Err(error.lock().unwrap().clone().unwrap_or_else(|| crate::tr!("xray завершился при запуске TUN", "xray exited while starting TUN")));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
         }
         READY_PORT.store(cfg.port, Ordering::SeqCst);
         // Следим за процессом: упал — порт закрыт для прокси-обходчика.
