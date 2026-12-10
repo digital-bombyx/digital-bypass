@@ -323,6 +323,9 @@ pre {
     border: 2px solid transparent;
     &:hover {
       border-color: var(--ink);
+      .n {
+        color: inherit;
+      }
     }
   }
   .n {
@@ -346,8 +349,11 @@ pre {
 
 /* ---------- Общие элементы секций ---------- */
 .section {
-  padding-block: clamp(4rem, 9vw, 7rem);
+  --pad: clamp(4rem, 9vw, 7rem);
+  padding-block: var(--pad);
   border-bottom: var(--line);
+  /* по якорю метка раздела встаёт сразу под шапкой, без верхнего отступа */
+  scroll-margin-top: calc(1rem - var(--pad));
 }
 .kicker {
   display: flex;
