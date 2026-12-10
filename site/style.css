@@ -100,6 +100,8 @@ html {
 
 body {
   margin: 0;
+  /* повёрнутые карточки и картинка не дают горизонтальную прокрутку; clip не ломает sticky */
+  overflow-x: clip;
   color: var(--ink);
   font: 400 1.05rem/1.6 var(--font);
   /* миллиметровка */
@@ -191,6 +193,15 @@ pre {
   display: none !important;
 }
 
+/* ячейки сеток не растягиваются под длинные строки кода — у тех своя прокрутка */
+.hero-grid > *,
+.how-grid > *,
+.ai-grid > *,
+.verify-grid > *,
+.closing > * {
+  min-width: 0;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -251,6 +262,7 @@ pre {
     box-shadow 0.08s;
   &:hover {
     background: var(--card);
+    color: var(--ink);
     translate: -2px -2px;
     box-shadow: 6px 6px 0 var(--ink);
   }
@@ -264,6 +276,7 @@ pre {
   color: var(--on);
   &:hover {
     background: var(--accent);
+    color: var(--on);
   }
 }
 .btn-ink {
@@ -272,6 +285,7 @@ pre {
   box-shadow: 4px 4px 0 var(--hot);
   &:hover {
     background: var(--void);
+    color: var(--accent);
     box-shadow: 6px 6px 0 var(--hot);
   }
 }
