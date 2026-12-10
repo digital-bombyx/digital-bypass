@@ -499,6 +499,26 @@ h1 {
     width: 100%;
     filter: grayscale(0.15) contrast(1.05);
   }
+  .plate {
+    position: absolute;
+    z-index: 1;
+    right: -0.9rem;
+    bottom: -1.1rem;
+    padding: 0.5rem 0.8rem;
+    border: var(--line);
+    background: var(--accent);
+    color: var(--on);
+    font: 800 0.8rem var(--mono);
+    rotate: -2.5deg;
+    box-shadow: var(--shadow-sm);
+    /* места разреза — тёмные засечки */
+    b {
+      margin-inline: 0.15em;
+      padding-inline: 0.05em;
+      background: var(--on);
+      color: var(--accent);
+    }
+  }
   .sticker {
     position: absolute;
     z-index: 1;
