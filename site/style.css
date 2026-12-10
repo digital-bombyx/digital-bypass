@@ -66,7 +66,7 @@
   --faint: #8c96a3;
   --on: #06121f; /* текст на акцентном и янтарном */
   --accent: #58a6ff;
-  --hot: #d29922;
+  --hot: #a5cdff; /* второй акцент (accent-2 приложения) */
   --blue: #a5cdff;
   --ok: #3fb978;
   --bad: #f47067;
@@ -624,7 +624,7 @@ h1 {
   left: 50%;
   translate: -50% 0;
   background: var(--void);
-  color: var(--hot);
+  color: var(--bad);
 }
 .node-site {
   right: 0;
@@ -646,7 +646,7 @@ h1 {
 }
 .pkt-whole {
   translate: calc(50cqi - 100% - 1.2rem) 0;
-  background: var(--hot);
+  background: var(--bad);
 }
 .pkt-part {
   --step: min(3.6rem, 14cqi);
@@ -702,7 +702,7 @@ h1 {
   46%,
   50% {
     translate: calc(50cqi - 100% - 1.6rem) 0;
-    background: var(--hot);
+    background: var(--bad);
   }
   44%,
   48% {
@@ -710,13 +710,13 @@ h1 {
   }
   78% {
     translate: calc(50cqi - 100% - 1.2rem) 0;
-    background: var(--hot);
+    background: var(--bad);
     opacity: 1;
   }
   90%,
   100% {
     translate: calc(50cqi - 100% - 1.2rem) 1rem;
-    background: var(--hot);
+    background: var(--bad);
     opacity: 0;
   }
 }
@@ -772,10 +772,10 @@ h1 {
   52%,
   100% {
     background: var(--void);
-    color: var(--hot);
+    color: var(--bad);
   }
   42% {
-    background: var(--hot);
+    background: var(--bad);
     color: var(--on);
   }
 }
@@ -793,7 +793,7 @@ h1 {
     color: #6e7886;
   }
   .sni {
-    background: var(--hot);
+    background: var(--bad);
     color: var(--on);
   }
   .cut {
@@ -1045,7 +1045,7 @@ h1 {
   color: #8c96a3;
 }
 .t-warn {
-  color: var(--hot);
+  color: var(--bad);
 }
 .t-ok {
   color: var(--on);
