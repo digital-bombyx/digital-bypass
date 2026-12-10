@@ -186,6 +186,7 @@ npm run tauri build
 - **[basil00/WinDivert](https://github.com/basil00/WinDivert)** — драйвер перехвата пакетов.
 - **[hyperion-cs/dpi-checkers](https://github.com/hyperion-cs/dpi-checkers)** — цели для DPI-теста «16-20 КБ».
 - **[Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)** (MIT) — модуль Telegram портирован с него, скрипт Worker и список CF-доменов взяты оттуда.
+- **[Runnin4ik/dpi-detector](https://github.com/Runnin4ik/dpi-detector)** (MIT) — адреса хостингов и CDN для проверки объёмом и белый список SNI; оттуда же идеи проверки 16–20 КБ с таймаутом по RTT, классов ошибок TLS, проверки HTTP :80, теста скорости Telegram и списка конфликтующих программ.
 - **[XTLS/Xray-core](https://github.com/XTLS/Xray-core)** (MPL-2.0) — ядро вкладки Xray, базы geoip/geosite из того же релиза.
 - **[Wintun](https://www.wintun.net/)** (WireGuard LLC) — виртуальный адаптер для режима TUN, `wintun.dll` из того же архива Xray, без изменений (лицензия — `LICENSE-Wintun` в папке xray). Разбор ссылок сверен с [v2rayN](https://github.com/2dust/v2rayN).
 - **[Twemoji](https://github.com/twitter/twemoji)** (CC-BY 4.0) через [country-flag-emoji-polyfill](https://github.com/talkjs/country-flag-emoji-polyfill) (MIT) — флаги стран в названиях серверов: в Windows своих нет.

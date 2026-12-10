@@ -3,7 +3,7 @@
   import { api, type SniReport, type SniOutcome } from "$lib/api";
   import { toast } from "$lib/state.svelte";
   import { t } from "$lib/i18n.svelte";
-  import { Radar, Loader, Copy, RotateCcw } from "@lucide/svelte";
+  import { Radar, Loader, Copy, RotateCcw, ListChecks } from "@lucide/svelte";
 
   let target = $state("");
   let snis = $state("");
@@ -22,6 +22,15 @@
       toast(String(e));
     }
   });
+
+  /** Имена из белых списков РФ (из dpi-detector): что из них пропускает этот адрес. */
+  async function loadWhitelist() {
+    try {
+      snis = (await api.sniWhitelist()).join("\n");
+    } catch (e) {
+      toast(String(e));
+    }
+  }
 
   async function run() {
     if (busy) return;
@@ -81,6 +90,9 @@
     <div class="actions">
       <button class="btn sm ghost" disabled={busy || !defaults} onclick={() => defaults && (snis = defaults.snis.join("\n"))} title={t("Вернуть список по умолчанию", "Restore the default list")}>
         <RotateCcw size={12} />
+      </button>
+      <button class="btn sm ghost" disabled={busy} onclick={loadWhitelist} title={t("Имена из белых списков РФ — какие из них пропускают к этому адресу (для Reality)", "Names from Russian whitelists — which of them pass to this address (for Reality)")}>
+        <ListChecks size={12} /> {t("белый список", "whitelist")}
       </button>
       <span class="grow"></span>
       <button class="btn primary" disabled={busy || !target.trim() || !count} onclick={run}>

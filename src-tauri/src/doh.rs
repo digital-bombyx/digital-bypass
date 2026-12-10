@@ -139,6 +139,79 @@ pub fn tls_config() -> Arc<rustls::ClientConfig> {
     .clone()
 }
 
+/// Конфигурация только с одной версией TLS (1.2 или 1.3) — чтобы увидеть, что DPI
+/// режет одну из них. Сертификат проверяется как обычно.
+pub fn tls_config_version(v13: bool) -> Arc<rustls::ClientConfig> {
+    static CFG: OnceLock<[Arc<rustls::ClientConfig>; 2]> = OnceLock::new();
+    let both = CFG.get_or_init(|| {
+        let mk = |v: &'static rustls::SupportedProtocolVersion| {
+            Arc::new(
+                rustls::ClientConfig::builder_with_provider(provider())
+                    .with_protocol_versions(&[v])
+                    .expect("tls versions")
+                    .with_root_certificates(roots())
+                    .with_no_client_auth(),
+            )
+        };
+        [mk(&rustls::version::TLS12), mk(&rustls::version::TLS13)]
+    });
+    both[v13 as usize].clone()
+}
+
+/// Сертификат не проверяется вовсе. Только для измерений (сколько байт пройдёт
+/// до обрыва): к адресам хостингов с чужим SNI, где сертификат заведомо не тот.
+/// Никаких данных пользователя по такому соединению не идёт.
+#[derive(Debug)]
+struct NoVerify(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for NoVerify {
+    fn verify_server_cert(
+        &self,
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &[rustls::pki_types::CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(m, c, d, &self.0.signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(m, c, d, &self.0.signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+pub fn tls_config_insecure() -> Arc<rustls::ClientConfig> {
+    static CFG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    CFG.get_or_init(|| {
+        let p = provider();
+        Arc::new(
+            rustls::ClientConfig::builder_with_provider(p.clone())
+                .with_safe_default_protocol_versions()
+                .expect("tls versions")
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(NoVerify(p)))
+                .with_no_client_auth(),
+        )
+    })
+    .clone()
+}
+
 /// Проверка сертификата при подмене SNI: в ClientHello — чужое имя, а сервер
 /// отвечает своим сертификатом. Цепочка до доверенного корня проверяется как
 /// обычно; если имя не совпало с подменным, сертификат должен подходить к

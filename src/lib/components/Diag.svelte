@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type DiagReport, type Probe, type Verdict } from "$lib/api";
+  import { api, type DiagReport, type Probe, type Verdict, type HttpResult, type VolumeProbe } from "$lib/api";
   import { app, act, toast } from "$lib/state.svelte";
   import { t } from "$lib/i18n.svelte";
   import { Search, Loader } from "@lucide/svelte";
@@ -7,10 +7,11 @@
   import SubTabs from "./SubTabs.svelte";
   import SniScan from "./SniScan.svelte";
   import DnsCheck from "./DnsCheck.svelte";
+  import Volume from "./Volume.svelte";
 
   let { go }: { go: (tab: string) => void } = $props();
 
-  let mode = $state<"site" | "dns" | "sni">("site");
+  let mode = $state<"site" | "dns" | "sni" | "volume">("site");
   let domain = $state("");
   let busy = $state(false);
   let report = $state<DiagReport | null>(null);
@@ -116,12 +117,41 @@
     ({
       ok: "ok",
       tcp_fail: t("нет TCP", "no TCP"),
+      tcp_timeout: t("SYN без ответа", "SYN dropped"),
       tls_reset: t("TLS сброшен", "TLS reset"),
       tls_timeout: t("TLS таймаут", "TLS timeout"),
       tls_cert: t("чужой сертификат", "wrong certificate"),
+      tls_alert: t("поддельный TLS alert", "fake TLS alert"),
+      tls_spoof: t("подменённый ответ", "spoofed reply"),
       tls_error: t("ошибка TLS", "TLS error"),
     })[p];
-  const probeCls = (p: Probe) => (p === "ok" ? "ok" : p === "tcp_fail" ? "bad" : "warn");
+  const probeTitle = (p: Probe) =>
+    ({
+      tcp_timeout: t("На SYN нет ответа: адрес молча отбрасывают (блокировка по IP).", "No answer to SYN: the address is silently dropped (IP blocking)."),
+      tcp_fail: t("Подключение отклонено или сеть недоступна.", "Connection refused or network unreachable."),
+      tls_alert: t("Вместо сертификата пришёл TLS alert (handshake_failure, unrecognized_name): так отвечает DPI, а не сайт.", "A TLS alert (handshake_failure, unrecognized_name) came instead of a certificate: DPI answers like this, not the site."),
+      tls_spoof: t("В ответ пришёл не TLS (мусор, HTTP, чужая версия) — ответ подменён по дороге.", "The reply isn't TLS (garbage, HTTP, wrong version) — it was spoofed on the way."),
+    })[p as "tcp_timeout"] ?? "";
+  const probeCls = (p: Probe) => (p === "ok" ? "ok" : p === "tcp_fail" || p === "tcp_timeout" ? "bad" : "warn");
+  const httpText = (r: HttpResult) =>
+    ({
+      ok: t("отвечает сайт", "the site answers"),
+      blocked: t("HTTP 451 — заблокировано", "HTTP 451 — blocked"),
+      redirect: t("редирект на чужой адрес — похоже на заглушку провайдера", "redirect to another host — looks like an ISP stub page"),
+      reset: t("соединение сброшено — DPI по HTTP", "connection reset — HTTP DPI"),
+      timeout: t("нет ответа", "no answer"),
+      no_tcp: t("порт 80 закрыт", "port 80 is closed"),
+    })[r];
+  const httpCls = (r: HttpResult) => (r === "ok" ? "ok" : r === "no_tcp" || r === "timeout" ? "" : "warn");
+  const volText = (v: VolumeProbe) =>
+    ({
+      ok: t(`прошло ${v.at_kb} КБ без обрыва`, `${v.at_kb} KB passed without a cut`),
+      cut: t(`сброс на ~${v.at_kb} КБ — ограничение объёма`, `reset at ~${v.at_kb} KB — volume limit`),
+      stall: t(`заморозка на ~${v.at_kb} КБ — ограничение объёма`, `freeze at ~${v.at_kb} KB — volume limit`),
+      early: t(`оборвалось рано (${v.at_kb} КБ) — не похоже на ограничение объёма`, `cut early (${v.at_kb} KB) — not a volume limit`),
+      no_tcp: t("нет TCP", "no TCP"),
+      no_tls: t("TLS не прошёл", "TLS failed"),
+    })[v.result];
   const srcText = (s: string) => (s === "both" ? t("оба", "both") : s === "system" ? t("система", "system") : "doh");
 </script>
 
@@ -133,9 +163,12 @@
       { id: "site", label: "Site", title: t("Почему не открывается сайт", "Why a site does not open") },
       { id: "dns", label: "DNS spoofing", title: t("Подменяет ли провайдер DNS", "Does the ISP tamper with DNS") },
       { id: "sni", label: "SNI scan", title: t("Какие имена сайтов пропускает DPI", "Which site names DPI lets through") },
+      { id: "volume", label: "16 KB", title: t("Сколько данных проходит до обрыва: хостинги по сетям и свой сервер", "How much data passes before a cut: hostings by network and your own server") },
     ]} />
   {#if mode === "sni"}
     <SniScan />
+  {:else if mode === "volume"}
+    <Volume />
   {:else if mode === "dns"}
     <DnsCheck {go} />
   {:else}
@@ -260,11 +293,45 @@
           <div class="chk mono" title={c.detail ?? ""}>
             <span class="ip">{c.ip}</span>
             <span class="src faint">{srcText(c.source)}</span>
-            <span class="chip {probeCls(c.result)}">{probeText(c.result)}{c.ms !== null ? ` · ${c.ms} ${t("мс", "ms")}` : ""}</span>
+            <span class="chip {probeCls(c.result)}" title={probeTitle(c.result)}>{probeText(c.result)}{c.ms !== null ? ` · ${c.ms} ${t("мс", "ms")}` : ""}</span>
             {#if c.stage}<span class="faint">{c.stage === "request" ? t("на запросе", "on request") : t("на ответе", "on reply")}</span>{/if}
             {#if c.unstable}<span class="chip">{t("нестабильно", "unstable")}</span>{/if}
           </div>
         {/each}
+      </section>
+    {/if}
+
+    {#if report.tls_versions || report.http || report.volume}
+      <section class="card block">
+        <div class="label">{t("подробнее", "more")}</div>
+        {#if report.tls_versions}
+          {@const tv = report.tls_versions}
+          <div class="chk mono">
+            <span class="ip">TLS 1.2 / 1.3</span>
+            <span class="chip {probeCls(tv.tls12)}" title={probeTitle(tv.tls12)}>1.2 · {probeText(tv.tls12)}</span>
+            <span class="chip {probeCls(tv.tls13)}" title={probeTitle(tv.tls13)}>1.3 · {probeText(tv.tls13)}</span>
+          </div>
+          {#if (tv.tls12 === "ok") !== (tv.tls13 === "ok")}
+            <div class="vx muted">{tv.tls13 === "ok" ? t("Режется только TLS 1.2 — браузеры по TLS 1.3 откроют сайт.", "Only TLS 1.2 is cut — browsers using TLS 1.3 will open the site.") : t("Режется только TLS 1.3 — DPI настроен на новую версию; обход нужен и при работающем TLS 1.2.", "Only TLS 1.3 is cut — DPI targets the new version; a bypass is needed even though TLS 1.2 works.")}</div>
+          {/if}
+        {/if}
+        {#if report.http}
+          {@const h = report.http}
+          <div class="chk mono" title={h.detail ?? h.location ?? ""}>
+            <span class="ip">HTTP :80{h.status ? ` · ${h.status}` : ""}</span>
+            <span class="chip {httpCls(h.result)}">{httpText(h.result)}</span>
+            <span></span>
+          </div>
+          {#if h.result === "redirect" && h.location}<div class="vx muted mono">→ {h.location}</div>{/if}
+        {/if}
+        {#if report.volume}
+          {@const vo = report.volume}
+          <div class="chk mono" title={vo.detail ?? ""}>
+            <span class="ip">{t("объём", "volume")}{vo.rtt_ms !== null ? ` · RTT ${vo.rtt_ms} ${t("мс", "ms")}` : ""}</span>
+            <span class="chip {vo.result === 'ok' ? 'ok' : vo.result === 'cut' || vo.result === 'stall' ? 'bad' : ''}">{volText(vo)}</span>
+            <span></span>
+          </div>
+        {/if}
       </section>
     {/if}
   {/if}

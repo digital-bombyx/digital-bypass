@@ -17,16 +17,44 @@ const MAX_PER_SOURCE: usize = 3;
 #[serde(rename_all = "snake_case")]
 pub enum Probe {
     Ok,
-    /// TCP не подключился.
+    /// TCP не подключился: отказ, сеть недоступна.
     TcpFail,
+    /// TCP: на SYN нет ответа (SYN DROP) — адрес молча отбрасывают.
+    TcpTimeout,
     /// TLS: соединение сброшено.
     TlsReset,
     /// TLS: ответа нет (таймаут).
     TlsTimeout,
     /// TLS: сертификат не подходит к домену — подмена/заглушка.
     TlsCert,
+    /// TLS: вместо ответа сервера — alert (handshake_failure, unrecognized_name,
+    /// access_denied…). Настоящий сайт так на своё имя не отвечает: alert вставил DPI.
+    TlsAlert,
+    /// TLS: в ответ пришло не то — чужая версия протокола, мусор, HTTP вместо TLS
+    /// (подменённый ответ, заглушка провайдера).
+    TlsSpoof,
     /// TLS: другая ошибка.
     TlsError,
+}
+
+impl Probe {
+    /// TCP не подключился (любым образом).
+    pub fn no_tcp(self) -> bool {
+        matches!(self, Probe::TcpFail | Probe::TcpTimeout)
+    }
+    /// Признак вмешательства в TLS: сброс, тишина, поддельный alert или ответ.
+    pub fn tampered(self) -> bool {
+        matches!(self, Probe::TlsReset | Probe::TlsTimeout | Probe::TlsAlert | Probe::TlsSpoof)
+    }
+}
+
+/// Ошибка TCP-подключения: таймаут — SYN отбрасывают, иначе — отказ/недоступность.
+pub fn tcp_probe(e: &std::io::Error) -> Probe {
+    if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) {
+        Probe::TcpTimeout
+    } else {
+        Probe::TcpFail
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,6 +139,45 @@ pub struct Report {
     pub freeze: Option<FreezeProbe>,
     /// Тот же сайт через наш прокси-обходчик (если он включён).
     pub via_proxy: Option<ProxyCheck>,
+    /// TLS 1.2 и TLS 1.3 по отдельности (DPI бывает настроен только на одну версию).
+    pub tls_versions: Option<TlsVersions>,
+    /// Обычный HTTP (порт 80): подмена ответа, 451, редирект на страницу провайдера.
+    pub http: Option<HttpCheck>,
+    /// Проверка объёмом: сколько КБ проходит по одному соединению.
+    pub volume: Option<crate::volume::Probe>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TlsVersions {
+    pub ip: String,
+    pub tls12: Probe,
+    pub tls13: Probe,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HttpResult {
+    /// Ответ сайта (в том числе редирект на https того же сайта).
+    Ok,
+    /// HTTP 451 — заблокировано по требованию.
+    Blocked,
+    /// Редирект на посторонний адрес — похоже на страницу-заглушку провайдера.
+    Redirect,
+    /// Соединение сброшено после запроса.
+    Reset,
+    /// Ответа нет.
+    Timeout,
+    /// TCP:80 не подключился (у многих сайтов порта 80 просто нет).
+    NoTcp,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HttpCheck {
+    pub ip: String,
+    pub result: HttpResult,
+    pub status: Option<u16>,
+    pub location: Option<String>,
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -170,6 +237,73 @@ pub struct FreezeProbe {
 }
 
 const FREEZE_BYTES: usize = 64 * 1024;
+
+/// Итог HTTP-ответа: 451 — блокировка, редирект на чужой хост — заглушка.
+/// Идея — из dpi-detector (Runnin4ik, MIT).
+pub fn judge_http(domain: &str, status: u16, location: Option<&str>) -> HttpResult {
+    if status == 451 {
+        return HttpResult::Blocked;
+    }
+    if (300..400).contains(&status) {
+        if let Some(loc) = location {
+            let l = loc.trim().to_ascii_lowercase();
+            // Относительный адрес — тот же сайт.
+            let Some(rest) = l.split_once("://").map(|(_, r)| r) else { return HttpResult::Ok };
+            let host = rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("");
+            let host = host.split(':').next().unwrap_or("").trim_end_matches('.');
+            let base = |h: &str| h.trim_start_matches("www.").to_string();
+            let (h, d) = (base(host), base(domain));
+            let same = h == d || h.ends_with(&format!(".{d}")) || d.ends_with(&format!(".{h}"));
+            return if same { HttpResult::Ok } else { HttpResult::Redirect };
+        }
+    }
+    HttpResult::Ok
+}
+
+/// GET / на `ip:80` с Host `domain`.
+pub fn http_check(ip: IpAddr, domain: &str) -> HttpCheck {
+    use std::io::{Read, Write};
+    let mk = |result, status, location, detail| HttpCheck { ip: ip.to_string(), result, status, location, detail };
+    let mut tcp = match TcpStream::connect_timeout(&SocketAddr::new(ip, 80), TIMEOUT) {
+        Ok(s) => s,
+        Err(e) => return mk(HttpResult::NoTcp, None, None, Some(e.to_string())),
+    };
+    let _ = tcp.set_read_timeout(Some(TIMEOUT));
+    let _ = tcp.set_write_timeout(Some(TIMEOUT));
+    let req = format!("GET / HTTP/1.1\r\nHost: {domain}\r\nUser-Agent: Mozilla/5.0\r\nAccept: text/html\r\nConnection: close\r\n\r\n");
+    let mut buf = Vec::new();
+    let r = tcp.write_all(req.as_bytes()).and_then(|_| {
+        let mut b = [0u8; 2048];
+        loop {
+            let n = tcp.read(&mut b)?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&b[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() > 16 * 1024 {
+                break;
+            }
+        }
+        Ok(())
+    });
+    let head = String::from_utf8_lossy(&buf).to_string();
+    let status: Option<u16> = head.lines().next().filter(|l| l.starts_with("HTTP/")).and_then(|l| l.split_whitespace().nth(1)).and_then(|c| c.parse().ok());
+    let location = head.lines().find(|l| l.to_ascii_lowercase().starts_with("location:")).map(|l| l[9..].trim().to_string());
+    match (status, r) {
+        (Some(st), _) => mk(judge_http(domain, st, location.as_deref()), Some(st), location, None),
+        (None, Err(e)) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => mk(HttpResult::Timeout, None, None, Some(e.to_string())),
+        (None, Err(e)) => mk(HttpResult::Reset, None, None, Some(e.to_string())),
+        (None, Ok(())) => mk(HttpResult::Reset, None, None, Some(if buf.is_empty() { "closed without answer".into() } else { "not HTTP".into() })),
+    }
+}
+
+/// Отдельно TLS 1.2 и TLS 1.3 к адресу.
+pub fn tls_versions(ip: IpAddr, host: &str) -> TlsVersions {
+    let h = host.to_string();
+    let t = std::thread::spawn(move || handshake_with(ip, &h, false, 0, crate::doh::tls_config_version(false)).probe);
+    let tls13 = handshake_with(ip, host, false, 0, crate::doh::tls_config_version(true)).probe;
+    TlsVersions { ip: ip.to_string(), tls12: t.join().unwrap_or(Probe::TlsError), tls13 }
+}
 
 /// Режут адрес, а не имя: нарезка не помогает, с другим именем адрес тоже
 /// режется, а это имя на постороннем адресе проходит.
@@ -266,8 +400,12 @@ pub fn is_bogus(ip: &IpAddr) -> bool {
 fn classify(e: &std::io::Error) -> (Probe, String) {
     use std::io::ErrorKind::*;
     if let Some(inner) = e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>()) {
+        use rustls::AlertDescription as A;
         let p = match inner {
             rustls::Error::InvalidCertificate(_) => Probe::TlsCert,
+            // Классы ошибок — по идее dpi-detector (Runnin4ik, MIT): «TLS ALERT», «TLS SPOOF».
+            rustls::Error::AlertReceived(A::HandshakeFailure | A::UnrecognisedName | A::AccessDenied | A::InternalError) => Probe::TlsAlert,
+            rustls::Error::InvalidMessage(_) | rustls::Error::InappropriateMessage { .. } | rustls::Error::InappropriateHandshakeMessage { .. } => Probe::TlsSpoof,
             _ => Probe::TlsError,
         };
         return (p, inner.to_string());
@@ -296,7 +434,7 @@ pub struct Outcome {
 impl Outcome {
     /// Для сброса/таймаута: режут запрос или ответ.
     pub fn stage(&self) -> Option<Stage> {
-        matches!(self.probe, Probe::TlsReset | Probe::TlsTimeout).then_some(if self.got > 0 { Stage::Response } else { Stage::Request })
+        self.probe.tampered().then_some(if self.got > 0 { Stage::Response } else { Stage::Request })
     }
 }
 
@@ -304,11 +442,16 @@ impl Outcome {
 /// прокси; `rcvbuf` — маленький буфер приёма (0 — системный).
 /// Сертификат проверяется полностью (несовпадение имени → `TlsCert`).
 pub fn handshake(ip: IpAddr, host: &str, split: bool, rcvbuf: usize) -> Outcome {
+    handshake_with(ip, host, split, rcvbuf, crate::doh::tls_config())
+}
+
+/// Как `handshake`, со своей TLS-конфигурацией (например, только TLS 1.2 или 1.3).
+pub fn handshake_with(ip: IpAddr, host: &str, split: bool, rcvbuf: usize, cfg: std::sync::Arc<rustls::ClientConfig>) -> Outcome {
     let fail = |probe, detail: String, got| Outcome { probe, ms: None, detail: Some(detail), got };
     let t0 = Instant::now();
     let tcp = match crate::proxy::connect_one(SocketAddr::new(ip, 443), TIMEOUT, rcvbuf) {
         Ok(s) => s,
-        Err(e) => return fail(Probe::TcpFail, e.to_string(), 0),
+        Err(e) => return fail(tcp_probe(&e), e.to_string(), 0),
     };
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(TIMEOUT));
@@ -317,7 +460,7 @@ pub fn handshake(ip: IpAddr, host: &str, split: bool, rcvbuf: usize) -> Outcome 
         Ok(n) => n,
         Err(e) => return fail(Probe::TlsError, e.to_string(), 0),
     };
-    let conn = match rustls::ClientConnection::new(crate::doh::tls_config(), name) {
+    let conn = match rustls::ClientConnection::new(cfg, name) {
         Ok(c) => c,
         Err(e) => return fail(Probe::TlsError, e.to_string(), 0),
     };
@@ -387,7 +530,7 @@ const NEUTRAL_IP: &str = "1.1.1.1";
 
 /// Сброс/таймаут — признак вмешательства; ответ с любой ошибкой TLS — сервер отвечает.
 fn cut(p: Probe) -> bool {
-    matches!(p, Probe::TlsReset | Probe::TlsTimeout)
+    p.tampered()
 }
 
 /// Две попытки параллельно: результат засчитывается, только если совпал.
@@ -416,8 +559,8 @@ pub fn extra(ip: IpAddr, host: &str, stage: Option<Stage>) -> Extra {
         ip: ip.to_string(),
         split_ok: join(split).map(|p| p == Probe::Ok),
         small_buf_ok: small.and_then(join).map(|p| p == Probe::Ok),
-        ip_clean: join(other).filter(|p| *p != Probe::TcpFail).map(|p| !cut(p)),
-        name_anywhere: join(anywhere).filter(|p| *p != Probe::TcpFail).map(cut),
+        ip_clean: join(other).filter(|p| !p.no_tcp()).map(|p| !cut(p)),
+        name_anywhere: join(anywhere).filter(|p| !p.no_tcp()).map(cut),
         sni_pass: None,
     }
 }
@@ -442,10 +585,10 @@ pub fn verdict(system: &[IpAddr], doh: &[IpAddr], bogus: bool, checks: &[Check])
     if real.is_empty() {
         return if bogus { Verdict::Dns } else { Verdict::Unknown };
     }
-    if real.iter().all(|c| c.result == Probe::TcpFail) {
+    if real.iter().all(|c| c.result.no_tcp()) {
         return Verdict::Ip;
     }
-    if real.iter().any(|c| matches!(c.result, Probe::TlsReset | Probe::TlsTimeout)) {
+    if real.iter().any(|c| c.result.tampered()) {
         return Verdict::Dpi;
     }
     if sys_spoofed {
@@ -552,6 +695,25 @@ pub fn run_with(input: &str, proxy_port: Option<u16>) -> Result<Report, String> 
             r.items.into_iter().filter(|i| i.outcome == crate::sniscan::Outcome::Pass).map(|i| i.sni).take(8).collect()
         });
     }
+    // Первый настоящий адрес с TCP: версии TLS, HTTP:80 и объём — параллельно.
+    let first: Option<IpAddr> = checks.iter().filter(|c| !c.result.no_tcp() && !(bogus && c.source == "system")).find_map(|c| c.ip.parse().ok());
+    let (tls_versions, http, volume) = match first {
+        Some(ip) => {
+            let d = domain.clone();
+            let tv = std::thread::spawn(move || tls_versions(ip, &d));
+            let d = domain.clone();
+            let ht = std::thread::spawn(move || http_check(ip, &d));
+            // Объём — только к адресу, где TLS проходит: иначе мерить нечего.
+            let vol_ip = checks.iter().find(|c| c.result == Probe::Ok).and_then(|c| c.ip.parse::<IpAddr>().ok());
+            let d = domain.clone();
+            let vo = vol_ip.map(|ip| std::thread::spawn(move || crate::volume::probe(SocketAddr::new(ip, 443), Some(&d))));
+            (tv.join().ok(), ht.join().ok(), vo.and_then(|h| h.join().ok()))
+        }
+        None => (None, None, None),
+    };
+    if v == Verdict::Ok && volume.as_ref().is_some_and(|x| x.limited()) {
+        v = Verdict::DestNet;
+    }
     let via_proxy = proxy_port.map(|p| probe_via_proxy(p, &domain));
     Ok(Report {
         domain,
@@ -566,6 +728,9 @@ pub fn run_with(input: &str, proxy_port: Option<u16>) -> Result<Report, String> 
         extra,
         freeze,
         via_proxy,
+        tls_versions,
+        http,
+        volume,
     })
 }
 
@@ -608,6 +773,37 @@ mod tests {
         assert_eq!(o(Probe::TlsTimeout, 3000).stage(), Some(Stage::Response));
         assert_eq!(o(Probe::TlsCert, 3000).stage(), None);
         assert_eq!(o(Probe::Ok, 3000).stage(), None);
+        assert_eq!(o(Probe::TlsAlert, 7).stage(), Some(Stage::Response));
+    }
+
+    #[test]
+    fn http_judging() {
+        assert_eq!(judge_http("rutracker.org", 451, None), HttpResult::Blocked);
+        assert_eq!(judge_http("example.com", 301, Some("https://example.com/")), HttpResult::Ok);
+        assert_eq!(judge_http("example.com", 301, Some("https://www.example.com/a")), HttpResult::Ok);
+        assert_eq!(judge_http("www.example.com", 302, Some("https://example.com")), HttpResult::Ok);
+        assert_eq!(judge_http("example.com", 302, Some("/login")), HttpResult::Ok);
+        assert_eq!(judge_http("example.com", 302, Some("http://warning.rt.ru/?id=1")), HttpResult::Redirect);
+        assert_eq!(judge_http("example.com", 302, Some("http://user@evil.example.org:80/")), HttpResult::Redirect);
+        assert_eq!(judge_http("example.com", 200, None), HttpResult::Ok);
+    }
+
+    #[test]
+    fn error_classes() {
+        use std::io::{Error, ErrorKind};
+        let tls = |e: rustls::Error| classify(&Error::new(ErrorKind::InvalidData, e)).0;
+        assert_eq!(tls(rustls::Error::AlertReceived(rustls::AlertDescription::UnrecognisedName)), Probe::TlsAlert);
+        assert_eq!(tls(rustls::Error::AlertReceived(rustls::AlertDescription::HandshakeFailure)), Probe::TlsAlert);
+        assert_eq!(tls(rustls::Error::AlertReceived(rustls::AlertDescription::ProtocolVersion)), Probe::TlsError);
+        assert_eq!(tls(rustls::Error::InvalidMessage(rustls::InvalidMessage::InvalidContentType)), Probe::TlsSpoof);
+        assert_eq!(tls(rustls::Error::InvalidCertificate(rustls::CertificateError::Expired)), Probe::TlsCert);
+        assert_eq!(classify(&Error::from(ErrorKind::ConnectionReset)).0, Probe::TlsReset);
+        assert_eq!(tcp_probe(&Error::from(ErrorKind::TimedOut)), Probe::TcpTimeout);
+        assert_eq!(tcp_probe(&Error::from(ErrorKind::ConnectionRefused)), Probe::TcpFail);
+        let s = [ip("1.2.3.4")];
+        assert_eq!(verdict(&s, &s, false, &[c("1.2.3.4", "both", Probe::TlsAlert)]), Verdict::Dpi);
+        assert_eq!(verdict(&s, &s, false, &[c("1.2.3.4", "both", Probe::TlsSpoof)]), Verdict::Dpi);
+        assert_eq!(verdict(&s, &s, false, &[c("1.2.3.4", "both", Probe::TcpTimeout)]), Verdict::Ip);
     }
 
     #[test]

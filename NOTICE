@@ -57,6 +57,14 @@ and the default CF proxy domain list come from that project.
 The proxy auto mode and OOB technique are inspired by ByeDPI by hufrea (MIT),
 https://github.com/hufrea/byedpi; the code is original.
 
+The hosting/CDN address list for the volume (16-20 KB) check and the Russian
+whitelist SNI names (src-tauri/src/data) come from dpi-detector by Runnin4ik
+(MIT, Copyright (c) 2026 Runnin4ik), https://github.com/Runnin4ik/dpi-detector;
+the license text is in src-tauri/src/data/LICENSE-dpi-detector.txt. The
+volume check method, the finer TLS error classes, the HTTP port 80 check, the
+Telegram speed test and the extended list of conflicting programs follow ideas
+from the same project; the code is original.
+
 The SNI scanner idea comes from sni-spoofing-rust by therealaleph (MIT),
 https://github.com/therealaleph/sni-spoofing-rust; the code is original.
 

@@ -46,6 +46,10 @@ pub struct Settings {
     pub fallback_notify: bool,
     /// Обход zapret2 (winws2) для серверов Xray и мостов Tor.
     pub srvdpi: crate::srvdpi::Config,
+    /// Проверять обновления на GitHub (раз в сутки) и сообщать уведомлением.
+    pub update_check: bool,
+    /// Когда была последняя автопроверка (секунды Unix).
+    pub update_last: u64,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -95,6 +99,8 @@ impl Default for Settings {
             xray: Default::default(),
             fallback_notify: true,
             srvdpi: Default::default(),
+            update_check: true,
+            update_last: 0,
         }
     }
 }

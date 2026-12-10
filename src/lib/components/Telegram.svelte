@@ -10,6 +10,7 @@
   import Switch from "./Switch.svelte";
   import SubTabs from "./SubTabs.svelte";
   import More from "./More.svelte";
+  import TgSpeed from "./TgSpeed.svelte";
   import { Copy, Send, RefreshCw, Cloud, Eye, EyeOff } from "@lucide/svelte";
 
   let st = $state<TgStatus | null>(null);
@@ -155,6 +156,8 @@
         )}
       </div>
     </section>
+
+    <TgSpeed />
 
     {:else}
     <section class="card block">

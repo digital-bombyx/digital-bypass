@@ -36,6 +36,7 @@ export type Overview = {
   autostart: boolean;
   close_to_tray: boolean;
   fallback_notify: boolean;
+  update_check: boolean;
   app_version: string;
   theme: "dark" | "light" | "system";
   test_timeout: number;
@@ -323,7 +324,7 @@ export type TgStatus = {
   srvdpi: SrvdpiView;
 };
 
-export type Probe = "ok" | "tcp_fail" | "tls_reset" | "tls_timeout" | "tls_cert" | "tls_error";
+export type Probe = "ok" | "tcp_fail" | "tcp_timeout" | "tls_reset" | "tls_timeout" | "tls_cert" | "tls_alert" | "tls_spoof" | "tls_error";
 export type Verdict = "ok" | "dns" | "dpi" | "ip" | "dest_net" | "no_domain" | "unknown";
 export type DiagReport = {
   domain: string;
@@ -353,7 +354,23 @@ export type DiagReport = {
     name_anywhere: boolean | null;
     sni_pass: string[] | null;
   } | null;
+  tls_versions: { ip: string; tls12: Probe; tls13: Probe } | null;
+  http: { ip: string; result: HttpResult; status: number | null; location: string | null; detail: string | null } | null;
+  volume: VolumeProbe | null;
 };
+export type HttpResult = "ok" | "blocked" | "redirect" | "reset" | "timeout" | "no_tcp";
+export type VolumeResult = "ok" | "cut" | "stall" | "early" | "no_tcp" | "no_tls";
+export type VolumeProbe = { target: string; sni: string | null; result: VolumeResult; at_kb: number | null; rtt_ms: number | null; detail: string | null };
+export type VolumeTarget = { id: string; provider: string; asn: string; addr: string };
+export type VolumeAsReport = {
+  rows: { target: VolumeTarget; plain: VolumeProbe; white_pass: string | null; white_tried: number }[];
+  ok: number;
+  limited: number;
+  rescued: number;
+};
+export type TgTransfer = { status: "ok" | "slow" | "stalled" | "blocked"; bytes: number; secs: number; bps: number; detail: string | null };
+export type TgSpeed = { dcs: { dc: number; ip: string; ms: number | null }[]; download: TgTransfer; upload: TgTransfer };
+export type UpdateInfo = { current: string; latest: string; newer: boolean; url: string; published: string | null };
 export type Stage = "request" | "response";
 
 export type EvolveCand = {
@@ -427,6 +444,13 @@ export const api = {
   logTail: () => invoke<string[]>("log_tail"),
   setZapretDir: (path: string) => invoke<Overview>("set_zapret_dir", { path }),
   setFallbackNotify: (enabled: boolean) => invoke<void>("set_fallback_notify", { enabled }),
+  setUpdateCheck: (enabled: boolean) => invoke<void>("set_update_check", { enabled }),
+  updateCheckNow: () => invoke<UpdateInfo>("update_check_now"),
+  volumeCheck: (target: string, snis: string[]) => invoke<VolumeProbe[]>("volume_check", { target, snis }),
+  volumeScanAs: (all: boolean) => invoke<VolumeAsReport>("volume_scan_as", { all }),
+  volumeStop: () => invoke<void>("volume_stop"),
+  sniWhitelist: () => invoke<string[]>("sni_whitelist"),
+  tgSpeed: () => invoke<TgSpeed>("tg_speed"),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   setTheme: (theme: "dark" | "light" | "system") => invoke<void>("set_theme", { theme }),
   settingsExport: (secrets: boolean) => invoke<string>("settings_export", { secrets }),

@@ -203,6 +203,7 @@ Bugs and suggestions are also welcome in [Issues](https://github.com/digital-bom
 - Authors of [PR #18202](https://github.com/Flowseal/zapret-discord-youtube/pull/18202) — the zapret2 port.
 - **[basil00/WinDivert](https://github.com/basil00/WinDivert)**, **[hyperion-cs/dpi-checkers](https://github.com/hyperion-cs/dpi-checkers)**.
 - **[Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)** (MIT) — the Telegram module is a port of it; the Worker script and the CF domain list come from it.
+- **[Runnin4ik/dpi-detector](https://github.com/Runnin4ik/dpi-detector)** (MIT) — hosting and CDN addresses for the volume check and the whitelist SNI list; also the ideas behind the 16–20 KB check with an RTT-based timeout, the TLS error classes, the HTTP :80 check, the Telegram speed test and the list of conflicting programs.
 - **[XTLS/Xray-core](https://github.com/XTLS/Xray-core)** (MPL-2.0) — the Xray tab core and the geoip/geosite files from the same release.
 - **[Wintun](https://www.wintun.net/)** (WireGuard LLC) — the virtual adapter for TUN mode; `wintun.dll` comes unmodified from the same Xray archive (license in `LICENSE-Wintun` in the xray folder). Link parsing follows [v2rayN](https://github.com/2dust/v2rayN).
 - **[Twemoji](https://github.com/twitter/twemoji)** (CC-BY 4.0) via [country-flag-emoji-polyfill](https://github.com/talkjs/country-flag-emoji-polyfill) (MIT) — country flags in server names: Windows has none of its own.

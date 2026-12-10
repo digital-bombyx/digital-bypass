@@ -20,6 +20,7 @@ const state: any = {
   windivert_hidden: false,
   autostart: false,
   fallback_notify: true,
+  update_check: true,
   app_version: "0.2.2",
   theme: new URLSearchParams(location.search).get("theme") ?? "dark",
   close_to_tray: true,
@@ -180,6 +181,9 @@ const diagSample = (domain: string) => ({
   freeze: null,
   via_proxy: { port: 8881, result: "ok", ms: 412, detail: null },
   extra: { ip: "157.240.205.174", split_ok: false, small_buf_ok: true, ip_clean: true, name_anywhere: false, sni_pass: null },
+  tls_versions: { ip: "157.240.205.174", tls12: "tls_alert", tls13: "tls_timeout" },
+  http: { ip: "157.240.205.174", result: "redirect", status: 302, location: "http://warning.rt.ru/?id=17", detail: null },
+  volume: null,
 });
 
 const tg: any = {
@@ -625,6 +629,29 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
     case "open_url":
       window.open(args.url, "_blank");
       return;
+    case "set_update_check":
+      state.update_check = args.enabled;
+      return;
+    case "update_check_now":
+      await new Promise((r) => setTimeout(r, 500));
+      return { current: state.app_version, latest: "0.2.7", newer: true, url: "https://github.com/digital-bombyx/digital-bypass/releases/tag/v0.2.7", published: "2026-12-10" };
+    case "sni_whitelist":
+      return ["vk.com", "ya.ru", "gosuslugi.ru", "ozon.ru", "wildberries.ru", "avito.ru", "2gis.ru", "mail.ru"];
+    case "volume_check":
+      await new Promise((r) => setTimeout(r, 700));
+      return [null, ...args.snis].map((sni: string | null, i: number) => ({ target: args.target, sni, result: i === 0 ? "stall" : i === 1 ? "ok" : "cut", at_kb: i === 1 ? 39 : 15, rtt_ms: 48, detail: null }));
+    case "volume_scan_as":
+      await new Promise((r) => setTimeout(r, 900));
+      return volumeAsSample();
+    case "volume_stop":
+      return;
+    case "tg_speed":
+      await new Promise((r) => setTimeout(r, 1200));
+      return {
+        dcs: [1, 2, 3, 4, 5].map((dc) => ({ dc, ip: `149.154.${160 + dc}.50`, ms: dc === 3 ? null : 40 + dc * 9 })),
+        download: { status: "ok", bytes: 31457280, secs: 6.4, bps: 4915200, detail: null },
+        upload: { status: "stalled", bytes: 917504, secs: 8.1, bps: 113272, detail: "curl: (28) Operation too slow" },
+      };
     case "set_fallback_notify":
       state.fallback_notify = args.enabled;
       return;
@@ -636,4 +663,20 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
     default:
       return null;
   }
+}
+
+function volumeAsSample() {
+  const rows = [
+    ["HE-01", "Hetzner", "24940", "91.98.156.82:443", "stall", 15, "vk.com"],
+    ["OVH-01", "OVH", "16276", "51.91.0.1:443", "cut", 19, null],
+    ["CF-01", "Cloudflare", "13335", "172.67.70.222:443", "ok", 39, null],
+    ["DO-01", "DigitalOcean 1", "14061", "164.90.0.1:443", "stall", 11, "ya.ru"],
+    ["AWS-01", "AWS 1", "16509", "3.5.0.1:443", "ok", 39, null],
+  ].map(([id, provider, asn, addr, result, at_kb, white]) => ({
+    target: { id, provider, asn, addr },
+    plain: { target: addr, sni: null, result, at_kb, rtt_ms: 52, detail: null },
+    white_pass: white,
+    white_tried: result === "ok" ? 0 : white ? 2 : 6,
+  }));
+  return { rows, ok: 2, limited: 3, rescued: 2 };
 }

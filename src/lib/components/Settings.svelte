@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { api } from "$lib/api";
+  import { api, type UpdateInfo } from "$lib/api";
   import { app, act, toast, applyTheme, type Theme } from "$lib/state.svelte";
   import Switch from "./Switch.svelte";
   import Segmented from "./Segmented.svelte";
   import NetRules from "./NetRules.svelte";
   import McpCard from "./McpCard.svelte";
   import { t, i18n, type Lang } from "$lib/i18n.svelte";
-  import { FolderOpen, Power, Download, Upload } from "@lucide/svelte";
+  import { FolderOpen, Power, Download, Upload, RefreshCw, ExternalLink } from "@lucide/svelte";
 
   const ov = $derived(app.ov!);
   const sourceLabel = $derived(
@@ -17,6 +17,21 @@
 
   async function saveTest() {
     await act(() => api.setTestParams(Number(timeout), Number(parallel)), t("Сохранено", "Saved"));
+  }
+
+  // Обновления: ручная проверка (автопроверка — в фоне, уведомлением Windows).
+  let upd = $state<UpdateInfo | null>(null);
+  let updBusy = $state(false);
+  async function checkUpdate() {
+    updBusy = true;
+    try {
+      upd = await api.updateCheckNow();
+      if (!upd.newer) toast(t(`Установлена последняя версия (${upd.current})`, `You have the latest version (${upd.current})`), "ok");
+    } catch (e) {
+      toast(t(`Не удалось проверить обновления: ${e}`, `Couldn't check for updates: ${e}`));
+    } finally {
+      updBusy = false;
+    }
   }
 
   // Экспорт и импорт настроек.
@@ -158,6 +173,29 @@
   </section>
 
   <section class="card blk">
+    <div class="label">{t("обновления", "updates")}</div>
+    <div class="line">
+      <div>
+        <div class="t">{t("Проверять обновления", "Check for updates")}</div>
+        <div class="hint faint mono">{t("раз в сутки спрашивать GitHub о новой версии; если она есть — уведомление Windows с кнопками «Обновиться» (откроет страницу релиза) и «Позже». Сама программа ничего не скачивает", "ask GitHub about a new version once a day; if there is one, a Windows notification offers “Update” (opens the release page) or “Later”. The app downloads nothing by itself")}</div>
+      </div>
+      <Switch checked={ov.update_check} disabled={app.busy} onchange={(v) => act(() => api.setUpdateCheck(v))} />
+    </div>
+    <div class="line">
+      <div class="hint faint mono">
+        {t("установлена", "installed")} {ov.app_version}
+        {#if upd}· {t("на GitHub", "on GitHub")} {upd.latest}{#if upd.published} ({upd.published}){/if}{/if}
+      </div>
+      <div class="actions tight">
+        {#if upd?.newer}
+          <button class="btn sm primary" onclick={() => api.openUrl(upd!.url).catch((e) => toast(String(e)))}><ExternalLink size={13} /> {t(`Обновиться до ${upd.latest}`, `Update to ${upd.latest}`)}</button>
+        {/if}
+        <button class="btn sm" disabled={updBusy} onclick={checkUpdate}><RefreshCw size={13} /> {t("Проверить сейчас", "Check now")}</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card blk">
     <div class="label">{t("тесты", "tests")}</div>
     <div class="grid">
       <label class="mono">{t("таймаут, с", "timeout, s")} <input class="input" type="number" min="2" max="30" bind:value={timeout} /></label>
@@ -217,6 +255,11 @@
     display: flex;
     gap: 8px;
     margin-top: 8px;
+  }
+  .actions.tight {
+    margin-top: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
   .dirrow {
     display: flex;

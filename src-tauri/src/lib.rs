@@ -26,13 +26,16 @@ mod settings;
 mod sniscan;
 mod srvdpi;
 mod telegram;
+mod tgspeed;
 mod strategy;
 mod tester;
 mod tor;
 mod trial;
 mod xray;
 mod xraylinks;
+mod update;
 mod util;
+mod volume;
 mod winapi;
 mod zapret_dir;
 
@@ -334,6 +337,7 @@ struct Overview {
     autostart: bool,
     close_to_tray: bool,
     fallback_notify: bool,
+    update_check: bool,
     /// Версия самого приложения (блок «О программе»).
     app_version: &'static str,
     test_timeout: u32,
@@ -370,6 +374,7 @@ fn overview_of(state: &AppState) -> Overview {
         autostart: autostart::is_enabled(),
         close_to_tray: s.close_to_tray,
         fallback_notify: s.fallback_notify,
+        update_check: s.update_check,
         app_version: env!("CARGO_PKG_VERSION"),
         test_timeout: s.test_timeout,
         test_parallel: s.test_parallel,
@@ -2438,6 +2443,113 @@ fn open_url(url: String) -> R<()> {
     util::spawn_detached(util::system32("rundll32.exe"), &["url.dll,FileProtocolHandler", &url]).map_err(|e| e.to_string())
 }
 
+// ---------- Проверка объёмом, скорость Telegram, обновления ----------
+
+static VOLUME_STOP: AtomicBool = AtomicBool::new(false);
+static VOLUME_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Свой адрес (например, сервер Xray): сколько КБ проходит без SNI и с этими именами.
+#[tauri::command(async)]
+fn volume_check(target: String, snis: Vec<String>) -> R<Vec<volume::Probe>> {
+    let snis = sniscan::parse_snis(&snis.join("\n"));
+    volume::check_target(&target, &snis)
+}
+
+/// Хостинги и CDN по сетям: режется ли объём и спасает ли имя из белого списка.
+#[tauri::command(async)]
+fn volume_scan_as(all: bool) -> R<volume::AsReport> {
+    if VOLUME_RUNNING.swap(true, Ordering::SeqCst) {
+        return Err(tr!("проверка уже идёт", "a check is already running"));
+    }
+    VOLUME_STOP.store(false, Ordering::SeqCst);
+    let r = volume::scan_as(all, &VOLUME_STOP);
+    VOLUME_RUNNING.store(false, Ordering::SeqCst);
+    Ok(r)
+}
+
+#[tauri::command(async)]
+fn volume_stop() {
+    VOLUME_STOP.store(true, Ordering::SeqCst);
+}
+
+/// Имена из белых списков — для сканера SNI.
+#[tauri::command(async)]
+fn sni_whitelist() -> Vec<String> {
+    volume::whitelist()
+}
+
+#[tauri::command(async)]
+fn tg_speed() -> tgspeed::Report {
+    tgspeed::run()
+}
+
+/// Ручная проверка обновлений (кнопка в настройках).
+#[tauri::command(async)]
+fn update_check_now(state: State<AppState>) -> R<update::Info> {
+    update::check(proxy_port_if_running(&state))
+}
+
+#[tauri::command(async)]
+fn set_update_check(state: State<AppState>, enabled: bool) {
+    state.update(|s| s.update_check = enabled);
+}
+
+/// Версия, о которой уже сообщили в этом запуске («Позже» — до следующего запуска).
+static UPDATE_SHOWN: Mutex<Option<String>> = Mutex::new(None);
+
+/// Автопроверка: раз в сутки, если включена; новая версия — уведомление.
+fn update_auto(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (on, last) = {
+        let s = state.settings.lock().unwrap();
+        (s.update_check, s.update_last)
+    };
+    let now = util::now_secs();
+    if !on || now.saturating_sub(last) < update::AUTO_EVERY_SECS {
+        return;
+    }
+    let Ok(info) = update::check(proxy_port_if_running(&state)) else { return };
+    state.update(|s| s.update_last = now);
+    if !info.newer {
+        return;
+    }
+    let _ = app.emit("update-available", &info);
+    {
+        let mut g = UPDATE_SHOWN.lock().unwrap();
+        if g.as_deref() == Some(info.latest.as_str()) {
+            return;
+        }
+        *g = Some(info.latest.clone());
+    }
+    update_toast(app, &info);
+}
+
+fn update_toast(app: &AppHandle, info: &update::Info) {
+    let h = app.clone();
+    let url = info.url.clone();
+    let (latest, current) = (&info.latest, &info.current);
+    let _ = tauri_winrt_notification::Toast::new(&toast_app_id(app))
+        .title(&tr!("Доступна версия {latest}", "Version {latest} is available"))
+        .text1(&tr!(
+            "У вас {current}. Открыть страницу релиза на GitHub?",
+            "You have {current}. Open the release page on GitHub?"
+        ))
+        .duration(tauri_winrt_notification::Duration::Long)
+        .add_button(&tr!("Обновиться", "Update"), "open")
+        .add_button(&tr!("Позже", "Later"), "later")
+        .on_activated(move |arg| {
+            match arg.as_deref() {
+                Some("open") => {
+                    let _ = open_url(url.clone());
+                }
+                Some(_) => {}
+                None => show_main(&h),
+            }
+            Ok(())
+        })
+        .show();
+}
+
 #[tauri::command(async)]
 fn set_fallback_notify(state: State<AppState>, enabled: bool) {
     state.update(|s| s.fallback_notify = enabled);
@@ -3323,6 +3435,15 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(29 * 60));
             });
 
+            // Проверка обновлений: через минуту после запуска, потом раз в час
+            // смотрим, не прошли ли сутки с прошлой проверки.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                update_auto(&handle);
+                std::thread::sleep(std::time::Duration::from_secs(59 * 60));
+            });
+
             // zapret2 для серверов работает по IP: адреса серверов за доменами (CDN,
             // подписки) меняются — перерезолвить. winws2 перезапускается, только если
             // адреса изменились.
@@ -3494,6 +3615,13 @@ pub fn run() {
             set_autostart,
             set_close_to_tray,
             set_fallback_notify,
+            volume_check,
+            volume_scan_as,
+            volume_stop,
+            sni_whitelist,
+            tg_speed,
+            update_check_now,
+            set_update_check,
             open_url,
             set_theme,
             settings_export,
