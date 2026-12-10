@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#04060b">
-  <title>digital-bypass — обход блокировок на Windows</title>
-  <meta name="description" content="Бесплатный мультитул с открытым кодом: zapret2 в один клик, прокси-обходчик без прав администратора, Xray, Tor с поиском мостов, прокси для Telegram, DNS и DoH и проверка «почему не открывается».">
+  <meta name="theme-color" content="#10100e">
+  <title>digital-bypass — обход DPI и блокировок на Windows</title>
+  <meta name="description" content="Открытый мультитул для Windows: zapret2 (winws2 + WinDivert), прокси с нарезкой TLS ClientHello без прав администратора, Xray, Tor с поиском мостов, MTProto-прокси для Telegram, DoH/DoT и диагностика блокировок. Rust, Tauri 2, GPL-3.0.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="digital-bypass — обход блокировок на Windows">
-  <meta property="og:description" content="zapret2, прокси-обходчик, Xray, Tor, Telegram и проверка сайтов — в одном бесплатном приложении с открытым кодом.">
+  <meta property="og:title" content="digital-bypass — обход DPI и блокировок на Windows">
+  <meta property="og:description" content="zapret2, нарезка ClientHello, Xray, Tor, Telegram, DoH и диагностика — одно приложение с открытым кодом.">
   <meta property="og:url" content="https://digital-bypass.site/">
   <meta property="og:image" content="https://digital-bypass.site/assets/og.png">
   <link rel="canonical" href="https://digital-bypass.site/">
@@ -19,7 +19,7 @@
   <link rel="icon" href="assets/favicon-32.png" sizes="32x32">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="preload" href="assets/fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="assets/fonts/literata-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/martian-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/martian-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -34,175 +34,257 @@
       </a>
       <nav aria-label="Разделы">
         <ul>
-          <li><a href="#how"><span class="n">01</span> Как работает</a></li>
+          <li><a href="#how"><span class="n">01</span> Механика</a></li>
           <li><a href="#modules"><span class="n">02</span> Модули</a></li>
-          <li><a href="#ai"><span class="n">03</span> ИИ</a></li>
+          <li><a href="#ai"><span class="n">03</span> MCP</a></li>
           <li><a href="#shots"><span class="n">04</span> Снимки</a></li>
-          <li><a href="#faq"><span class="n">05</span> Вопросы</a></li>
+          <li><a href="#verify"><span class="n">05</span> Сборка</a></li>
+          <li><a href="#faq"><span class="n">06</span> FAQ</a></li>
         </ul>
       </nav>
       <a class="lang" href="en/" hreflang="en" lang="en" aria-label="English version">EN</a>
-      <a class="btn btn-line btn-sm" href="https://github.com/digital-bombyx/digital-bypass">
+      <a class="btn btn-sm" href="https://github.com/digital-bombyx/digital-bypass">
         <svg class="i" aria-hidden="true"><use href="#i-github"/></svg> GitHub
       </a>
     </div>
   </header>
 
   <main id="main">
-    <!-- ============ Первый экран: стена запрещённых сайтов ============ -->
+    <!-- ============ Первый экран ============ -->
     <section class="hero" id="hero">
-      <!-- Декор: «стена» доменов. Нижний слой — замазан, верхний — проступает под курсором. -->
-      <div class="wall" aria-hidden="true">
-        <div class="wall-layer wall-redacted"></div>
-        <!-- маска «фонарика» — на неповёрнутом слое ровно по блоку, иначе свет уезжает от курсора -->
-        <div class="wall-spot"><div class="wall-layer wall-clear"></div></div>
-      </div>
-
       <div class="wrap hero-grid">
-        <div class="hero-text">
-          <p class="file-no">Версия 0.2.6 · <span>digital-bypass</span></p>
+        <div>
+          <p class="prompt">PS&gt; <b>digital-bypass</b> · Версия 0.2.6 · Windows 10/11 x64</p>
           <h1>
-            Интернет
-            <span class="redact r-load">без блокировок</span>
-            <span class="h1-tail">в&nbsp;одном приложении</span>
+            Обход DPI <span class="mark">и&nbsp;блокировок</span> на&nbsp;Windows
+            <span class="h1-sub">zapret2, нарезка ClientHello, Xray, Tor и&nbsp;MTProto-прокси — в&nbsp;одном приложении на&nbsp;Rust.</span>
           </h1>
           <p class="lead">
-            Сам проверит, почему не&nbsp;открывается сайт, и&nbsp;включит то, что поможет:
-            zapret2, прокси-обходчик без прав администратора, свои серверы Xray, Tor
-            с&nbsp;поиском мостов и&nbsp;прокси для Telegram.
+            Сначала диагностика: DNS против DoT, TCP и&nbsp;TLS к&nbsp;каждому адресу, место обрыва.
+            Потом — инструмент под конкретный тип блокировки, а&nbsp;не&nbsp;«VPN на&nbsp;всё».
           </p>
           <div class="cta">
             <a class="btn btn-primary" href="https://github.com/digital-bombyx/digital-bypass/releases/latest">
-              <svg class="i" aria-hidden="true"><use href="#i-download"/></svg> Скачать для Windows
+              <svg class="i" aria-hidden="true"><use href="#i-download"/></svg> Скачать .exe
             </a>
-            <a class="btn btn-line" href="https://github.com/digital-bombyx/digital-bypass">
-              <svg class="i" aria-hidden="true"><use href="#i-code"/></svg> Исходный код
+            <a class="btn" href="https://github.com/digital-bombyx/digital-bypass">
+              <svg class="i" aria-hidden="true"><use href="#i-code"/></svg> Исходники
             </a>
           </div>
-          <dl class="facts">
+          <dl class="spec">
+            <div><dt>Ядро</dt><dd>Rust · Tauri 2</dd></div>
+            <div><dt>Интерфейс</dt><dd>Svelte 5</dd></div>
+            <div><dt>Лицензия</dt><dd>GPL-3.0</dd></div>
+            <div><dt>Система</dt><dd>Win 10/11 x64</dd></div>
+            <div><dt>Телеметрия</dt><dd>нет</dd></div>
             <div><dt>Цена</dt><dd>0 ₽</dd></div>
-            <div><dt>Код</dt><dd>GPL-3.0</dd></div>
-            <div><dt>Система</dt><dd>Windows 10/11</dd></div>
-            <div><dt>Трекеры</dt><dd>нет</dd></div>
           </dl>
         </div>
 
-        <figure class="suspect">
-          <span class="stamp" aria-hidden="true">Рассекречено</span>
+        <figure class="hero-fig">
+          <span class="sticker" aria-hidden="true">open source</span>
           <div class="frame">
             <img src="assets/hero.webp" alt="Фигура в шляпе за ноутбуком с замочной скважиной — символ digital-bypass" width="1400" height="900" fetchpriority="high">
-            <span class="scan" aria-hidden="true"></span>
           </div>
-          <figcaption>
-            <span>Объект: digital-bypass</span>
-            <span>Статус: невидим для DPI</span>
-          </figcaption>
+          <figcaption>без аккаунтов · без рекламы · без трекеров</figcaption>
         </figure>
       </div>
     </section>
 
-    <!-- ============ 01 · Как работает: анимация пакета ============ -->
+    <div class="ticker" aria-label="Технологии: WinDivert, нарезка TLS ClientHello, DoH, DoT, VLESS, REALITY, Trojan, Shadowsocks, obfs4, webtunnel, snowflake, MTProto через WebSocket, Wintun, MCP">
+      <div class="ticker-track" aria-hidden="true">
+        <p><span>winws2 + WinDivert</span><span>ClientHello split</span><span>disorder</span><span>OOB</span><span>DoH / DoT</span><span>VLESS · REALITY</span><span>xhttp · gRPC · ws</span><span>Trojan · Shadowsocks</span><span>obfs4 · webtunnel</span><span>snowflake · meek</span><span>MTProto → WebSocket</span><span>Wintun TUN</span><span>MCP</span></p>
+        <p><span>winws2 + WinDivert</span><span>ClientHello split</span><span>disorder</span><span>OOB</span><span>DoH / DoT</span><span>VLESS · REALITY</span><span>xhttp · gRPC · ws</span><span>Trojan · Shadowsocks</span><span>obfs4 · webtunnel</span><span>snowflake · meek</span><span>MTProto → WebSocket</span><span>Wintun TUN</span><span>MCP</span></p>
+      </div>
+    </div>
+
+    <!-- ============ 01 · Механика ============ -->
     <section class="section" id="how" aria-labelledby="how-title">
       <div class="wrap">
-        <p class="kicker"><span>01</span> Как это работает</p>
-        <h2 id="how-title">DPI ищет имя сайта. Мы&nbsp;<span class="redact r-scroll">режем его на&nbsp;куски</span></h2>
+        <p class="kicker"><span>01</span> Механика</p>
+        <h2 id="how-title">ТСПУ читает SNI в&nbsp;ClientHello. Мы <span class="mark">режем его</span></h2>
         <p class="sub">
-          Провайдер видит, к&nbsp;какому сайту вы подключаетесь, по&nbsp;первому пакету — ClientHello.
-          digital-bypass разбивает его так, что фильтр не&nbsp;может собрать имя целиком, а&nbsp;сайт — может.
+          Имя сайта уходит открытым текстом в&nbsp;первом пакете TLS. DPI сопоставляет его со&nbsp;списком и&nbsp;шлёт RST.
+          Если разрезать имя между TLS-записями или TCP-сегментами, фильтр без сборки потока его не&nbsp;видит, а&nbsp;сервер собирает как обычно.
         </p>
 
-        <div class="lanes" role="img" aria-label="Схема: без обхода пакет с именем youtube.com останавливается на DPI; с digital-bypass тот же пакет, разрезанный на части, проходит к сайту.">
-          <div class="lane lane-block">
-            <p class="lane-name">Без обхода</p>
-            <div class="track">
-              <span class="node node-you">Вы</span>
-              <span class="node node-dpi">DPI</span>
-              <span class="node node-site">Сайт</span>
-              <span class="pkt pkt-whole">youtube.com</span>
-              <span class="verdict v-bad">RST · сброшено</span>
+        <div class="how-grid">
+          <div class="lanes" role="img" aria-label="Схема: без обхода пакет с именем youtube.com останавливается на DPI; с digital-bypass тот же пакет, разрезанный на части, проходит к сайту.">
+            <div class="lane lane-block">
+              <p class="lane-name"><span>без обхода</span></p>
+              <div class="track">
+                <span class="node node-you">ПК</span>
+                <span class="node node-dpi">DPI</span>
+                <span class="node node-site">сайт</span>
+                <span class="pkt pkt-whole">youtube.com</span>
+                <span class="verdict v-bad">RST</span>
+              </div>
+            </div>
+            <div class="lane lane-pass">
+              <p class="lane-name"><span>split=sni</span></p>
+              <div class="track">
+                <span class="node node-you">ПК</span>
+                <span class="node node-dpi">DPI</span>
+                <span class="node node-site">сайт</span>
+                <span class="pkt pkt-part" style="--i: 1">you</span>
+                <span class="pkt pkt-part" style="--i: 2">tub</span>
+                <span class="pkt pkt-part" style="--i: 3">e.com</span>
+                <span class="verdict v-ok">200 OK</span>
+              </div>
             </div>
           </div>
-          <div class="lane lane-pass">
-            <p class="lane-name">С digital-bypass</p>
-            <div class="track">
-              <span class="node node-you">Вы</span>
-              <span class="node node-dpi">DPI</span>
-              <span class="node node-site">Сайт</span>
-              <span class="pkt pkt-part" style="--i: 1">you</span>
-              <span class="pkt pkt-part" style="--i: 2">tub</span>
-              <span class="pkt pkt-part" style="--i: 3">e.com</span>
-              <span class="verdict v-ok">200 · открылось</span>
-            </div>
-          </div>
+
+<pre class="hexdump" aria-label="Фрагмент ClientHello: запись TLS, расширение server_name и имя youtube.com, разрезанное на две TLS-записи">
+<span class="c">; TLS record: handshake, ClientHello</span>
+16 03 01 02 00  01 00 01 fc  03 03 a5 4d …
+<span class="c">; …cipher suites, extensions…</span>
+<span class="c">; ext 0x0000 server_name, len 16</span>
+00 00 00 10 00 0e 00 00 0b
+<span class="sni">79 6f 75 74</span> <span class="cut">▌▐</span> <span class="sni">75 62 65 2e 63 6f 6d</span>
+<span class="c">;  y  o  u  t  │  u  b  e  .  c  o  m</span>
+<span class="c">; ▌▐ — граница новой TLS-записи (unit=records)</span>
+<span class="c">;      или TCP-сегмента (unit=tcp)</span>
+</pre>
         </div>
 
-        <ol class="steps">
-          <li>
-            <h3><span class="sn">1</span> Проверьте сайт</h3>
-            <p>Вкладка Check за&nbsp;несколько секунд покажет причину: подмена DNS, DPI по&nbsp;имени сайта или блокировка по&nbsp;адресу.</p>
-          </li>
-          <li>
-            <h3><span class="sn">2</span> Включите подсказанное</h3>
-            <p>Под вердиктом — кнопки нужных модулей. Для DPI это zapret2 или прокси, для блокировок по&nbsp;адресу — Xray или Tor.</p>
-          </li>
-          <li>
-            <h3><span class="sn">3</span> Пользуйтесь</h3>
-            <p>Точки в&nbsp;меню показывают, что работает. Российские сайты в&nbsp;Xray и&nbsp;Tor идут напрямую.</p>
-          </li>
-        </ol>
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <caption class="visually-hidden">Что показывает проверка, что режут и какой модуль помогает</caption>
+            <thead>
+              <tr><th>Признак (Check)</th><th>Что режут</th><th>Что включить</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>DNS ≠ DoT, заглушка 127.0.0.1</td><td>Подмена DNS или перехват запросов к&nbsp;8.8.8.8 / 1.1.1.1</td><td class="mods">DoH · локальный резолвер DoT/DoH</td></tr>
+              <tr><td>TCP ок → RST или тишина после ClientHello</td><td>DPI по&nbsp;SNI</td><td class="mods">zapret2 · прокси: split, disorder, OOB</td></tr>
+              <tr><td>Обрыв на&nbsp;ответе сервера</td><td>DPI по&nbsp;сертификату в&nbsp;ответе</td><td class="mods">zapret2 · малый буфер приёма (≈ --wssize)</td></tr>
+              <tr><td>TCP не&nbsp;открывается ни&nbsp;на&nbsp;один адрес</td><td>Блокировка по&nbsp;IP</td><td class="mods">Xray · Tor · свой Cloudflare Worker</td></tr>
+              <tr><td>TLS рвётся с&nbsp;любым SNI или замирает после ~16–33&nbsp;КБ</td><td>Ограничение по&nbsp;сети назначения</td><td class="mods">Xray · Tor (нарезка не&nbsp;поможет)</td></tr>
+              <tr><td>Не&nbsp;работает голос Discord, QUIC, игры</td><td>DPI на&nbsp;UDP</td><td class="mods">zapret2 · Xray в&nbsp;режиме TUN</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
 
-    <!-- ============ 02 · Модули: папки с делами ============ -->
+    <!-- ============ 02 · Модули ============ -->
     <section class="section" id="modules" aria-labelledby="modules-title">
       <div class="wrap">
         <p class="kicker"><span>02</span> Модули</p>
-        <h2 id="modules-title">Восемь модулей в&nbsp;одном <span class="redact r-scroll">окне</span></h2>
-        <p class="sub">Каждый модуль закрывает свой тип блокировки. Не&nbsp;знаете, какой нужен, — начните с&nbsp;проверки.</p>
+        <h2 id="modules-title">Восемь модулей. Каждый — под свой тип блокировки</h2>
+        <p class="sub">Модули работают вместе: прокси-обходчик заворачивает выбранные домены в&nbsp;Xray или Tor, а&nbsp;zapret2 можно поставить на&nbsp;адреса серверов Xray, мостов Tor и&nbsp;Worker’а для Telegram.</p>
 
-        <ul class="files">
-          <li class="file reveal"><p class="tab">Модуль 01</p><svg class="ci" aria-hidden="true"><use href="#i-check"/></svg><h3>Проверка</h3><p>Сравнивает DNS с&nbsp;DoH, пробует TCP и&nbsp;TLS к&nbsp;каждому адресу и&nbsp;говорит, что именно режут — и&nbsp;что поможет.</p></li>
-          <li class="file reveal"><p class="tab">Модуль 02</p><svg class="ci" aria-hidden="true"><use href="#i-bolt"/></svg><h3>zapret2</h3><p>Обход DPI через WinDivert в&nbsp;один клик, тест стратегий под ваши сайты и&nbsp;автоподбор. Для всех программ, включая игры и&nbsp;голос Discord.</p></li>
-          <li class="file reveal"><p class="tab">Модуль 03</p><svg class="ci" aria-hidden="true"><use href="#i-split"/></svg><h3>Прокси-обходчик</h3><p>Режет ClientHello так, что имя сайта не&nbsp;видно DPI. Без прав администратора и&nbsp;без драйвера.</p></li>
-          <li class="file reveal"><p class="tab">Модуль 04</p><svg class="ci" aria-hidden="true"><use href="#i-rocket"/></svg><h3>Xray</h3><p>Свои серверы VLESS, VMess, Trojan, Shadowsocks и&nbsp;подписки. Российские сайты — напрямую.</p></li>
-          <li class="file reveal"><p class="tab">Модуль 05</p><svg class="ci" aria-hidden="true"><use href="#i-onion"/></svg><h3>Tor</h3><p>Для того, что режут по&nbsp;адресу. Сам находит рабочие мосты и&nbsp;держит свежий Snowflake.</p></li>
-          <li class="file reveal"><p class="tab">Модуль 06</p><svg class="ci" aria-hidden="true"><use href="#i-send"/></svg><h3>Telegram</h3><p>Прокси для Telegram Desktop через WebSocket, запасной путь — Cloudflare или свой Worker.</p></li>
-          <li class="file reveal"><p class="tab">Модуль 07</p><svg class="ci" aria-hidden="true"><use href="#i-globe"/></svg><h3>DNS и&nbsp;DoH</h3><p>Смена DNS в&nbsp;два клика, DNS-over-HTTPS и&nbsp;проверка подмены ответов провайдером.</p></li>
-          <li class="file file-hot reveal"><p class="tab">Модуль 08 <span class="new">новое</span></p><svg class="ci" aria-hidden="true"><use href="#i-bot"/></svg><h3>ИИ-помощник</h3><p>MCP-сервер: Claude или Cursor сам проверит сайт и&nbsp;подберёт стратегию. Сломал — откатится само.</p></li>
+        <ul class="mods-grid">
+          <li class="mod">
+            <p class="mod-head"><span>mod.01</span><span class="layer">diag</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-check"/></svg> Check</h3>
+              <p>Системный DNS против DoT, TCP и&nbsp;TLS к&nbsp;каждому адресу, где именно обрыв — по&nbsp;методике blockcheck из&nbsp;zapret. Вердикт и&nbsp;кнопка нужного модуля.</p>
+            </div>
+            <ul class="chips"><li>DNS vs DoT</li><li>TCP/TLS per-IP</li><li>сканер SNI</li><li>белые списки</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.02</span><span class="layer">WinDivert · admin</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg> zapret2</h3>
+              <p><code>winws2.exe</code> процессом или службой <code>zapret</code>, стратегии прямо из&nbsp;<code>general*.bat</code>. Тест стратегий, автоподбор мутациями по&nbsp;мотивам Geneva. TCP и&nbsp;UDP для всех программ.</p>
+            </div>
+            <ul class="chips"><li>Flowseal + kinlay0</li><li>circular</li><li>Game Filter</li><li>IPSet</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.03</span><span class="layer">L7 · без админа</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-split"/></svg> Прокси-обходчик</h3>
+              <p>HTTP и&nbsp;SOCKS5 на&nbsp;одном порту. Режет ClientHello: по&nbsp;SNI, первый байт, куски, случайно или по&nbsp;позициям в&nbsp;синтаксисе ByeDPI. Авто-режим запоминает рабочий способ для каждого сайта.</p>
+            </div>
+            <ul class="chips"><li>records | tcp</li><li>disorder</li><li>OOB</li><li>0+sm 1:3:5 -10</li><li>DoH-резолв</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.04</span><span class="layer">tunnel</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-rocket"/></svg> Xray</h3>
+              <p>Xray-core 26.11.9: свои серверы и&nbsp;подписки (3x-ui, Marzban, Remnawave). geoip:ru и&nbsp;category-ru — напрямую. Режим TUN на&nbsp;Wintun для всего ПК, включая UDP.</p>
+            </div>
+            <ul class="chips"><li>VLESS · REALITY</li><li>xhttp</li><li>Trojan</li><li>SS</li><li>leastPing</li><li>:10820</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.05</span><span class="layer">tunnel</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-onion"/></svg> Tor</h3>
+              <p>Tor Expert Bundle 16.0.1 и&nbsp;lyrebird. Поиск свежих мостов в&nbsp;API Tor Project и&nbsp;сборщиках, авто-перебор транспортов, мосты через прокси-обходчик с&nbsp;нарезкой.</p>
+            </div>
+            <ul class="chips"><li>obfs4</li><li>webtunnel</li><li>snowflake</li><li>meek</li><li>SOCKS5 :9055</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.06</span><span class="layer">MTProto</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-send"/></svg> Telegram</h3>
+              <p>Локальный MTProto-прокси для Telegram Desktop (порт tg-ws-proxy): трафик идёт через WebSocket к&nbsp;веб-адресам Telegram, запасной путь — свой Cloudflare Worker или CF-прокси.</p>
+            </div>
+            <ul class="chips"><li>obfuscated2</li><li>WSS</li><li>CF Worker</li><li>zapret2 на Worker</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.07</span><span class="layer">DNS</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg> DNS и&nbsp;DoH</h3>
+              <p>DNS адаптера в&nbsp;два клика, DoH через <code>netsh dns add encryption</code> на&nbsp;Windows&nbsp;11. На&nbsp;Windows&nbsp;10 — свой резолвер на&nbsp;<code>127.0.0.x:53</code> с&nbsp;пересылкой по&nbsp;DoT или DoH.</p>
+            </div>
+            <ul class="chips"><li>DoT</li><li>DoH</li><li>10 пресетов</li><li>hosts</li></ul>
+          </li>
+          <li class="mod mod-hot">
+            <p class="mod-head"><span>mod.08</span><span class="layer">MCP</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-bot"/></svg> MCP-сервер</h3>
+              <p>Claude, Cursor и&nbsp;другие клиенты MCP вызывают диагностику и&nbsp;подбор стратегии сами. Изменения пробные: без <code>confirm_changes</code> откат через 120&nbsp;с.</p>
+            </div>
+            <ul class="chips"><li>127.0.0.1:8899</li><li>Bearer</li><li>auto-rollback</li></ul>
+          </li>
         </ul>
       </div>
     </section>
 
-    <!-- ============ 03 · ИИ: терминал ============ -->
-    <section class="section ai" id="ai" aria-labelledby="ai-title">
+    <!-- ============ 03 · MCP ============ -->
+    <section class="section" id="ai" aria-labelledby="ai-title">
       <div class="wrap ai-grid">
         <div>
-          <p class="kicker"><span>03</span> Для тех, кто дружит с&nbsp;ИИ</p>
-          <h2 id="ai-title">Спросите ассистента: «почему не&nbsp;грузится <span class="redact r-scroll">Discord</span>?»</h2>
+          <p class="kicker"><span>03</span> MCP</p>
+          <h2 id="ai-title">Ассистент чинит сеть сам — и&nbsp;сам откатывает, если сломал</h2>
           <p class="sub">
-            Встроенный MCP-сервер даёт Claude, Cursor и&nbsp;другим ассистентам настоящие инструменты:
-            диагностику, подбор стратегии, управление прокси, Tor и&nbsp;Xray. Выключен по&nbsp;умолчанию
-            и&nbsp;слушает только этот компьютер.
+            Встроенный MCP-сервер (Streamable HTTP) выключен по&nbsp;умолчанию, слушает только петлю и&nbsp;пускает по&nbsp;токену. Запросы с&nbsp;чужим <code>Origin</code> отклоняются.
           </p>
           <ul class="ticks">
-            <li>Менять настройки ИИ может, только если вы разрешили.</li>
-            <li>Изменение пробное: без подтверждения через 2&nbsp;минуты всё вернётся как было.</li>
-            <li>Готовые сценарии: «сайт не&nbsp;открывается», «голос Discord», «режут VPN-сервер».</li>
+            <li>Менять настройки можно, только если вы включили «разрешить изменения».</li>
+            <li>Каждое изменение — проба: нет <code>confirm_changes</code> за&nbsp;2&nbsp;минуты — всё вернётся, кроме того, что вы потом поменяли руками.</li>
+            <li><code>get_status</code> видит конфликты: другие обходчики DPI, VPN-клиенты, антивирус, который может удалить WinDivert.</li>
           </ul>
+          <div class="code">
+            <p class="code-name">.mcp.json · Claude Code</p>
+<pre><code>{
+  <span class="k">"mcpServers"</span>: {
+    <span class="k">"digital-bypass"</span>: {
+      <span class="k">"type"</span>: <span class="s">"http"</span>,
+      <span class="k">"url"</span>: <span class="s">"http://127.0.0.1:8899/mcp"</span>,
+      <span class="k">"headers"</span>: {
+        <span class="k">"Authorization"</span>: <span class="s">"Bearer &lt;токен из Settings → MCP&gt;"</span>
+      }
+    }
+  }
+}</code></pre>
+          </div>
         </div>
         <div class="term" role="img" aria-label="Пример: ассистент проверяет discord.com, находит блокировку DPI, подбирает стратегию zapret2, проверяет снова и подтверждает изменение.">
-          <p class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>digital-bombyx/digital-bypass</span></p>
+          <p class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>mcp · digital-bypass</span></p>
           <ol class="term-lines" aria-hidden="true">
             <li class="t-user">› почему не грузится discord?</li>
             <li class="t-tool">● diagnose_site discord.com</li>
-            <li class="t-out">  Блокировка DPI по имени сайта</li>
+            <li class="t-out">  DNS ok · TCP ok · TLS: RST после ClientHello</li>
+            <li class="t-out">  → блокировка DPI по имени сайта</li>
             <li class="t-tool">● find_zapret_strategy discord.com apply=true</li>
             <li class="t-out">  general (ALT4) — 4/4 проверок</li>
             <li class="t-warn">  изменение пробное · откат через 2:00</li>
             <li class="t-tool">● diagnose_site discord.com</li>
-            <li class="t-out">  Открывается</li>
+            <li class="t-out">  TLS ok · HTTP 200</li>
             <li class="t-tool">● confirm_changes</li>
-            <li class="t-ok">✓ Готово: zapret2 включён, стратегия ALT4.</li>
+            <li class="t-ok">✓ zapret2 включён, стратегия ALT4</li>
           </ol>
         </div>
       </div>
@@ -212,7 +294,7 @@
     <section class="section" id="shots" aria-labelledby="shots-title">
       <div class="wrap">
         <p class="kicker"><span>04</span> Снимки</p>
-        <h2 id="shots-title">Как это выглядит</h2>
+        <h2 id="shots-title">Интерфейс</h2>
         <ul class="gallery">
           <li><a class="shot" href="assets/shots/check.webp" data-caption="Check — почему не открывается сайт"><img src="assets/shots/check.webp" alt="Вкладка Check: вердикт «Блокировка DPI по имени сайта»" width="1375" height="950" loading="lazy"><span>01 · Check</span></a></li>
           <li><a class="shot" href="assets/shots/zapret2.webp" data-caption="Zapret2 — обход в один клик"><img src="assets/shots/zapret2.webp" alt="Вкладка Zapret2: обход включён" width="1375" height="950" loading="lazy"><span>02 · Zapret2</span></a></li>
@@ -226,66 +308,97 @@
       </div>
     </section>
 
+    <!-- ============ 05 · Сборка и проверка ============ -->
+    <section class="section" id="verify" aria-labelledby="verify-title">
+      <div class="wrap">
+        <p class="kicker"><span>05</span> Сборка</p>
+        <h2 id="verify-title">Не&nbsp;верьте на&nbsp;слово — <span class="mark">сверьте хэш</span></h2>
+        <p class="sub">Сторонних бинарников в&nbsp;репозитории нет. При каждой сборке скрипты скачивают их из&nbsp;первоисточников и&nbsp;сверяют SHA-256, закреплённую в&nbsp;коде: не&nbsp;совпало — сборка падает. Релиз собирает GitHub Actions из&nbsp;открытого кода.</p>
+        <div class="verify-grid">
+          <div class="tbl-wrap">
+            <table class="tbl">
+              <caption class="visually-hidden">Сторонние компоненты, их источники и проверка</caption>
+              <thead><tr><th>Компонент</th><th>Источник</th><th>Проверка</th></tr></thead>
+              <tbody>
+                <tr><td>winws2 + WinDivert</td><td>zapret-discord-youtube (Flowseal) на&nbsp;основе bol-van/zapret2</td><td>закреплённый коммит, сверка дерева файлов</td></tr>
+                <tr><td>xray.exe 26.11.9</td><td>XTLS/Xray-core releases</td><td>SHA-256, как в&nbsp;.dgst релиза</td></tr>
+                <tr><td>wintun.dll</td><td>из того же архива Xray (WireGuard LLC, подписан)</td><td>вместе с&nbsp;архивом Xray</td></tr>
+                <tr><td>tor.exe + lyrebird 16.0.1</td><td>dist.torproject.org / archive.torproject.org</td><td>SHA-256, как в&nbsp;sha256sums-signed-build.txt</td></tr>
+                <tr><td>установщик</td><td>GitHub Actions, release.yml</td><td>SHA-256 в&nbsp;релизе и&nbsp;файле .sha256</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <div class="code">
+              <p class="code-name">PowerShell · проверка</p>
+<pre><code>(Get-FileHash .\digital-bypass_x.y.z_x64-setup.exe `
+  -Algorithm SHA256).Hash</code></pre>
+            </div>
+            <div class="code">
+              <p class="code-name">PowerShell · сборка</p>
+<pre><code>npm install
+$env:ZAPRET_SRC = <span class="s">"D:\zapret-discord-youtube"</span>
+npm run tauri build
+<span class="c"># → src-tauri\target\release\bundle\nsis\</span></code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
 
-    <!-- ============ Вопросы ============ -->
+    <!-- ============ 06 · Вопросы ============ -->
     <section class="section" id="faq" aria-labelledby="faq-title">
       <div class="wrap">
-        <p class="kicker"><span>05</span> Вопросы</p>
-        <h2 id="faq-title">Частые вопросы</h2>
-        <div class="protocol">
-          <p class="proto-head" aria-hidden="true"><span>FAQ</span><span>5 вопросов</span></p>
-          <div class="faq">
-            <details name="faq">
-              <summary><time class="ts">00:00:14</time><span class="who">Вопрос</span><span class="qt">Это VPN?</span><span class="bars" aria-hidden="true" style="--w1:72%;--w2:48%"></span></summary>
-              <div class="ans"><span class="who">Ответ</span><p>Не&nbsp;совсем. zapret2 и&nbsp;прокси-обходчик не&nbsp;гоняют трафик через чужой сервер — они только мешают DPI узнать, на&nbsp;какой сайт вы идёте, поэтому скорость не&nbsp;падает. Для блокировок по&nbsp;адресу есть Xray со&nbsp;своими серверами и&nbsp;Tor.</p></div>
-            </details>
-            <details name="faq">
-              <summary><time class="ts">00:01:02</time><span class="who">Вопрос</span><span class="qt">Нужны ли права администратора?</span><span class="bars" aria-hidden="true" style="--w1:64%;--w2:30%"></span></summary>
-              <div class="ans"><span class="who">Ответ</span><p>Для zapret2, смены DNS и&nbsp;hosts — да: они нужны драйверу WinDivert и&nbsp;системным настройкам. Прокси-обходчик, Xray, Tor и&nbsp;прокси для Telegram работают и&nbsp;без них.</p></div>
-            </details>
-            <details name="faq">
-              <summary><time class="ts">00:02:37</time><span class="who">Вопрос</span><span class="qt">Почему антивирус ругается?</span><span class="bars" aria-hidden="true" style="--w1:80%;--w2:55%"></span></summary>
-              <div class="ans"><span class="who">Ответ</span><p>Внутри лежат <code>winws2.exe</code>, драйвер WinDivert, <code>tor.exe</code> и&nbsp;<code>xray.exe</code> — такие файлы часто помечают по&nbsp;привычке. Каждый можно сверить с&nbsp;первоисточником: ссылки и&nbsp;контрольные суммы есть в&nbsp;README.</p></div>
-            </details>
-            <details name="faq">
-              <summary><time class="ts">00:04:10</time><span class="who">Вопрос</span><span class="qt">Сломает ли это банки и&nbsp;Госуслуги?</span><span class="bars" aria-hidden="true" style="--w1:58%;--w2:40%"></span></summary>
-              <div class="ans"><span class="who">Ответ</span><p>Не&nbsp;должно. В&nbsp;Xray и&nbsp;Tor российские сайты по&nbsp;умолчанию идут напрямую, а&nbsp;zapret2 и&nbsp;прокси трогают только сайты из&nbsp;своих списков. Если какой-то сайт сломался — его можно добавить в&nbsp;исключения.</p></div>
-            </details>
-            <details name="faq">
-              <summary><time class="ts">00:05:48</time><span class="who">Вопрос</span><span class="qt">Сколько стоит?</span><span class="bars" aria-hidden="true" style="--w1:44%;--w2:0%"></span></summary>
-              <div class="ans"><span class="who">Ответ</span><p>Нисколько. Без рекламы и&nbsp;регистрации. Серверы для Xray — ваши собственные или по&nbsp;подписке, которую вы выбираете сами.</p></div>
-            </details>
-          </div>
-          <p class="proto-foot"><span>Не&nbsp;нашли ответ? <a href="https://github.com/digital-bombyx/digital-bypass/issues">Спросите в&nbsp;Issues на&nbsp;GitHub</a></span><span class="sign" aria-hidden="true">digital-bypass</span></p>
+        <p class="kicker"><span>06</span> FAQ</p>
+        <h2 id="faq-title">Вопросы</h2>
+        <div class="faq">
+          <details name="faq">
+            <summary>Это VPN?</summary>
+            <div class="ans"><p>Не&nbsp;совсем. zapret2 и&nbsp;прокси-обходчик не&nbsp;гоняют трафик через чужой сервер — они только мешают DPI узнать, на&nbsp;какой сайт вы идёте, поэтому скорость не&nbsp;падает. Для блокировок по&nbsp;адресу есть Xray со&nbsp;своими серверами и&nbsp;Tor.</p></div>
+          </details>
+          <details name="faq">
+            <summary>Что запускается и&nbsp;с&nbsp;какими правами?</summary>
+            <div class="ans"><p>zapret2 — это <code>winws2.exe</code> с&nbsp;драйвером WinDivert: процессом или службой <code>zapret</code>, нужны права администратора. Прокси-обходчик и&nbsp;MTProto-прокси работают внутри приложения и&nbsp;слушают <code>127.0.0.1</code>. Xray и&nbsp;Tor — отдельные <code>xray.exe</code> и&nbsp;<code>tor.exe</code>. С&nbsp;правами администратора всё, что они запускают, лежит в&nbsp;<code>%ProgramData%\digital-bypass</code>, куда обычный пользователь не&nbsp;пишет.</p></div>
+          </details>
+          <details name="faq">
+            <summary>Почему антивирус ругается?</summary>
+            <div class="ans"><p>Внутри лежат <code>winws2.exe</code>, драйвер WinDivert, <code>tor.exe</code> и&nbsp;<code>xray.exe</code> — такие файлы часто помечают по&nbsp;привычке. Каждый можно сверить с&nbsp;первоисточником по&nbsp;таблице выше.</p></div>
+          </details>
+          <details name="faq">
+            <summary>Сломает ли это банки и&nbsp;Госуслуги?</summary>
+            <div class="ans"><p>Не&nbsp;должно. В&nbsp;Xray и&nbsp;Tor российские сайты по&nbsp;умолчанию идут напрямую (geoip:ru, geosite:category-ru, .ru/.su/.рф), а&nbsp;zapret2 и&nbsp;прокси трогают только сайты из&nbsp;своих списков. Сломался сайт — добавьте его в&nbsp;исключения.</p></div>
+          </details>
+          <details name="faq">
+            <summary>Можно ли рядом с&nbsp;другим обходчиком?</summary>
+            <div class="ans"><p>Лучше нет. Программы на&nbsp;WinDivert (GoodbyeDPI, другие сборки zapret) мешают друг другу, а&nbsp;при закрытии могут отключить службу драйвера. Несколько TUN-клиентов (Clash, sing-box, v2rayN) спорят за&nbsp;маршруты. digital-bypass показывает такие конфликты в&nbsp;статусе.</p></div>
+          </details>
+          <details name="faq">
+            <summary>Сколько стоит и&nbsp;есть ли телеметрия?</summary>
+            <div class="ans"><p>Бесплатно, без рекламы, регистрации и&nbsp;телеметрии. Серверы для Xray — ваши собственные или по&nbsp;подписке, которую вы выбираете сами.</p></div>
+          </details>
         </div>
+        <p class="faq-more">Не&nbsp;нашли ответ? → <a href="https://github.com/digital-bombyx/digital-bypass/issues">Issues на&nbsp;GitHub</a> · <a href="https://t.me/digital_bypass_chat">чат в&nbsp;Telegram</a></p>
       </div>
     </section>
 
     <!-- ============ Финал ============ -->
     <section class="section final" aria-labelledby="final-title">
-      <div class="wrap">
-        <article class="closing">
-          <div class="closing-body">
-            <p class="closing-kicker">Скачать</p>
-            <h2 id="final-title">Бесплатно и&nbsp;с&nbsp;открытым исходным кодом</h2>
-            <dl class="fields">
-              <div><dt>Система</dt><dd>Windows 10 и&nbsp;11, 64&#8209;бит</dd></div>
-              <div><dt>Лицензия</dt><dd>GPL-3.0</dd></div>
-              <div><dt>Проверка</dt><dd>SHA-256 на&nbsp;странице релиза</dd></div>
-            </dl>
-          </div>
-          <div class="ticket">
-            <span class="stamp stamp-final" aria-hidden="true">Доступ открыт</span>
-            <p class="ticket-label">Последняя версия · установщик</p>
-            <a class="btn btn-primary" href="https://github.com/digital-bombyx/digital-bypass/releases/latest">
-              <svg class="i" aria-hidden="true"><use href="#i-download"/></svg> Скачать для Windows
-            </a>
-            <a class="btn btn-line" href="https://github.com/digital-bombyx/digital-bypass">
-              <svg class="i" aria-hidden="true"><use href="#i-github"/></svg> GitHub
-            </a>
-            <span class="barcode" aria-hidden="true"></span>
-          </div>
-        </article>
+      <div class="wrap closing">
+        <div>
+          <h2 id="final-title">Скачать.<br>Сверить хэш.<br>Пользоваться.</h2>
+          <p class="closing-meta">Windows 10/11 x64 · GPL-3.0 · SHA-256 на&nbsp;странице релиза</p>
+        </div>
+        <div class="closing-btns">
+          <a class="btn btn-ink" href="https://github.com/digital-bombyx/digital-bypass/releases/latest">
+            <svg class="i" aria-hidden="true"><use href="#i-download"/></svg> Последний релиз
+          </a>
+          <a class="btn" href="https://github.com/digital-bombyx/digital-bypass">
+            <svg class="i" aria-hidden="true"><use href="#i-github"/></svg> GitHub
+          </a>
+          <a class="btn" href="https://t.me/digital_bypass">
+            <svg class="i" aria-hidden="true"><use href="#i-send"/></svg> Канал в&nbsp;Telegram
+          </a>
+        </div>
       </div>
     </section>
   </main>

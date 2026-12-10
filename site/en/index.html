@@ -4,23 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#04060b">
-  <title>digital-bypass — censorship bypass for Windows</title>
-  <meta name="description" content="Free, open-source multitool: one-click zapret2, a bypass proxy with no admin rights, Xray, Tor with bridge discovery, a Telegram proxy, DNS and DoH, and a “why won't it open” check.">
+  <meta name="theme-color" content="#10100e">
+  <title>digital-bypass — DPI and censorship bypass for Windows</title>
+  <meta name="description" content="Open-source multitool for Windows: zapret2 (winws2 + WinDivert), a proxy that splits the TLS ClientHello with no admin rights, Xray, Tor with bridge discovery, an MTProto proxy for Telegram, DoH/DoT and block diagnostics. Rust, Tauri 2, GPL-3.0.">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="digital-bypass — censorship bypass for Windows">
-  <meta property="og:description" content="zapret2, a bypass proxy, Xray, Tor, Telegram and a site checker — in one free, open-source app.">
+  <meta property="og:title" content="digital-bypass — DPI and censorship bypass for Windows">
+  <meta property="og:description" content="zapret2, ClientHello splitting, Xray, Tor, Telegram, DoH and diagnostics — one open-source app.">
   <meta property="og:url" content="https://digital-bypass.site/en/">
   <meta property="og:image" content="https://digital-bypass.site/assets/og.png">
   <link rel="canonical" href="https://digital-bypass.site/en/">
-  <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" hreflang="ru" href="https://digital-bypass.site/">
   <link rel="alternate" hreflang="en" href="https://digital-bypass.site/en/">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="../assets/favicon-32.png" sizes="32x32">
   <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
   <link rel="preload" href="../assets/fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="../assets/fonts/literata-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../assets/fonts/martian-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="../style.css">
 </head>
@@ -35,120 +34,135 @@
       </a>
       <nav aria-label="Sections">
         <ul>
-          <li><a href="#how"><span class="n">01</span> How it works</a></li>
+          <li><a href="#how"><span class="n">01</span> Mechanics</a></li>
           <li><a href="#modules"><span class="n">02</span> Modules</a></li>
-          <li><a href="#ai"><span class="n">03</span> AI</a></li>
-          <li><a href="#shots"><span class="n">04</span> Screenshots</a></li>
-          <li><a href="#faq"><span class="n">05</span> FAQ</a></li>
+          <li><a href="#ai"><span class="n">03</span> MCP</a></li>
+          <li><a href="#shots"><span class="n">04</span> Screens</a></li>
+          <li><a href="#verify"><span class="n">05</span> Build</a></li>
+          <li><a href="#faq"><span class="n">06</span> FAQ</a></li>
         </ul>
       </nav>
       <a class="lang" href="../" hreflang="ru" lang="ru" aria-label="Русская версия">RU</a>
-      <a class="btn btn-line btn-sm" href="https://github.com/digital-bombyx/digital-bypass">
+      <a class="btn btn-sm" href="https://github.com/digital-bombyx/digital-bypass">
         <svg class="i" aria-hidden="true"><use href="#i-github"/></svg> GitHub
       </a>
     </div>
   </header>
 
   <main id="main">
-    <!-- ============ Hero: wall of blocked sites ============ -->
+    <!-- ============ Hero ============ -->
     <section class="hero" id="hero">
-      <div class="wall" aria-hidden="true">
-        <div class="wall-layer wall-redacted"></div>
-        <div class="wall-spot"><div class="wall-layer wall-clear"></div></div>
-      </div>
-
       <div class="wrap hero-grid">
-        <div class="hero-text">
-          <p class="file-no">Version 0.2.6 · <span>digital-bypass</span></p>
+        <div>
+          <p class="prompt">PS&gt; <b>digital-bypass</b> · Version 0.2.6 · Windows 10/11 x64</p>
           <h1>
-            The internet,
-            <span class="redact r-load">uncensored</span>
-            <span class="h1-tail">in&nbsp;one app</span>
+            DPI <span class="mark">and censorship</span> bypass for&nbsp;Windows
+            <span class="h1-sub">zapret2, ClientHello splitting, Xray, Tor and an MTProto proxy — in one Rust app.</span>
           </h1>
           <p class="lead">
-            It finds out why a site won't open and turns on what helps:
-            zapret2, a bypass proxy that needs no admin rights, your own Xray servers, Tor
-            with bridge discovery and a&nbsp;Telegram proxy.
+            Diagnose first: system DNS against DoT, TCP and TLS to every address, where exactly the connection dies.
+            Then the tool for that kind of block — not “a VPN for everything”.
           </p>
           <div class="cta">
             <a class="btn btn-primary" href="https://github.com/digital-bombyx/digital-bypass/releases/latest">
-              <svg class="i" aria-hidden="true"><use href="#i-download"/></svg> Download for Windows
+              <svg class="i" aria-hidden="true"><use href="#i-download"/></svg> Download .exe
             </a>
-            <a class="btn btn-line" href="https://github.com/digital-bombyx/digital-bypass">
-              <svg class="i" aria-hidden="true"><use href="#i-code"/></svg> Source code
+            <a class="btn" href="https://github.com/digital-bombyx/digital-bypass">
+              <svg class="i" aria-hidden="true"><use href="#i-code"/></svg> Source
             </a>
           </div>
-          <dl class="facts">
-            <div><dt>Price</dt><dd>free</dd></div>
-            <div><dt>Code</dt><dd>GPL-3.0</dd></div>
-            <div><dt>OS</dt><dd>Windows 10/11</dd></div>
-            <div><dt>Trackers</dt><dd>none</dd></div>
+          <dl class="spec">
+            <div><dt>Core</dt><dd>Rust · Tauri 2</dd></div>
+            <div><dt>UI</dt><dd>Svelte 5</dd></div>
+            <div><dt>License</dt><dd>GPL-3.0</dd></div>
+            <div><dt>OS</dt><dd>Win 10/11 x64</dd></div>
+            <div><dt>Telemetry</dt><dd>none</dd></div>
+            <div><dt>Price</dt><dd>$0</dd></div>
           </dl>
         </div>
 
-        <figure class="suspect">
-          <span class="stamp" aria-hidden="true">Declassified</span>
+        <figure class="hero-fig">
+          <span class="sticker" aria-hidden="true">open source</span>
           <div class="frame">
-            <img src="../assets/hero.webp" alt="A figure in a hat behind a laptop with a keyhole — the digital-bypass emblem" width="1400" height="900" fetchpriority="high">
-            <span class="scan" aria-hidden="true"></span>
+            <img src="../assets/hero.webp" alt="A figure in a hat at a laptop with a keyhole — the digital-bypass symbol" width="1400" height="900" fetchpriority="high">
           </div>
-          <figcaption>
-            <span>Subject: digital-bypass</span>
-            <span>Status: invisible to DPI</span>
-          </figcaption>
+          <figcaption>no accounts · no ads · no trackers</figcaption>
         </figure>
       </div>
     </section>
 
-    <!-- ============ 01 · How it works ============ -->
+    <div class="ticker" aria-label="Technologies: WinDivert, TLS ClientHello splitting, DoH, DoT, VLESS, REALITY, Trojan, Shadowsocks, obfs4, webtunnel, snowflake, MTProto over WebSocket, Wintun, MCP">
+      <div class="ticker-track" aria-hidden="true">
+        <p><span>winws2 + WinDivert</span><span>ClientHello split</span><span>disorder</span><span>OOB</span><span>DoH / DoT</span><span>VLESS · REALITY</span><span>xhttp · gRPC · ws</span><span>Trojan · Shadowsocks</span><span>obfs4 · webtunnel</span><span>snowflake · meek</span><span>MTProto → WebSocket</span><span>Wintun TUN</span><span>MCP</span></p>
+        <p><span>winws2 + WinDivert</span><span>ClientHello split</span><span>disorder</span><span>OOB</span><span>DoH / DoT</span><span>VLESS · REALITY</span><span>xhttp · gRPC · ws</span><span>Trojan · Shadowsocks</span><span>obfs4 · webtunnel</span><span>snowflake · meek</span><span>MTProto → WebSocket</span><span>Wintun TUN</span><span>MCP</span></p>
+      </div>
+    </div>
+
+    <!-- ============ 01 · Mechanics ============ -->
     <section class="section" id="how" aria-labelledby="how-title">
       <div class="wrap">
-        <p class="kicker"><span>01</span> How it works</p>
-        <h2 id="how-title">DPI looks for the site name. We&nbsp;<span class="redact r-scroll">cut it into pieces</span></h2>
+        <p class="kicker"><span>01</span> Mechanics</p>
+        <h2 id="how-title">DPI reads the SNI in&nbsp;ClientHello. We <span class="mark">cut it</span></h2>
         <p class="sub">
-          Your ISP sees which site you're connecting to from the very first packet — the ClientHello.
-          digital-bypass splits it so the filter can't put the name back together, while the site still can.
+          The site name travels in plain text in the first TLS packet. DPI matches it against a list and sends an RST.
+          Split the name across TLS records or TCP segments, and a filter that does not reassemble the stream cannot see it, while the server reassembles it as usual.
         </p>
 
-        <div class="lanes" role="img" aria-label="Diagram: without bypass, the packet carrying youtube.com is stopped by DPI; with digital-bypass, the same packet cut into pieces gets through to the site.">
-          <div class="lane lane-block">
-            <p class="lane-name">Without bypass</p>
-            <div class="track">
-              <span class="node node-you">You</span>
-              <span class="node node-dpi">DPI</span>
-              <span class="node node-site">Site</span>
-              <span class="pkt pkt-whole">youtube.com</span>
-              <span class="verdict v-bad">RST · dropped</span>
+        <div class="how-grid">
+          <div class="lanes" role="img" aria-label="Diagram: without a bypass, a packet carrying youtube.com stops at DPI; with digital-bypass the same packet, split into parts, reaches the site.">
+            <div class="lane lane-block">
+              <p class="lane-name"><span>no bypass</span></p>
+              <div class="track">
+                <span class="node node-you">PC</span>
+                <span class="node node-dpi">DPI</span>
+                <span class="node node-site">site</span>
+                <span class="pkt pkt-whole">youtube.com</span>
+                <span class="verdict v-bad">RST</span>
+              </div>
+            </div>
+            <div class="lane lane-pass">
+              <p class="lane-name"><span>split=sni</span></p>
+              <div class="track">
+                <span class="node node-you">PC</span>
+                <span class="node node-dpi">DPI</span>
+                <span class="node node-site">site</span>
+                <span class="pkt pkt-part" style="--i: 1">you</span>
+                <span class="pkt pkt-part" style="--i: 2">tub</span>
+                <span class="pkt pkt-part" style="--i: 3">e.com</span>
+                <span class="verdict v-ok">200 OK</span>
+              </div>
             </div>
           </div>
-          <div class="lane lane-pass">
-            <p class="lane-name">With digital-bypass</p>
-            <div class="track">
-              <span class="node node-you">You</span>
-              <span class="node node-dpi">DPI</span>
-              <span class="node node-site">Site</span>
-              <span class="pkt pkt-part" style="--i: 1">you</span>
-              <span class="pkt pkt-part" style="--i: 2">tub</span>
-              <span class="pkt pkt-part" style="--i: 3">e.com</span>
-              <span class="verdict v-ok">200 · opened</span>
-            </div>
-          </div>
+
+<pre class="hexdump" aria-label="ClientHello fragment: the TLS record, the server_name extension and youtube.com split into two TLS records">
+<span class="c">; TLS record: handshake, ClientHello</span>
+16 03 01 02 00  01 00 01 fc  03 03 a5 4d …
+<span class="c">; …cipher suites, extensions…</span>
+<span class="c">; ext 0x0000 server_name, len 16</span>
+00 00 00 10 00 0e 00 00 0b
+<span class="sni">79 6f 75 74</span> <span class="cut">▌▐</span> <span class="sni">75 62 65 2e 63 6f 6d</span>
+<span class="c">;  y  o  u  t  │  u  b  e  .  c  o  m</span>
+<span class="c">; ▌▐ — start of a new TLS record (unit=records)</span>
+<span class="c">;      or TCP segment (unit=tcp)</span>
+</pre>
         </div>
 
-        <ol class="steps">
-          <li>
-            <h3><span class="sn">1</span> Check the site</h3>
-            <p>In a few seconds the Check tab shows the cause: DNS spoofing, DPI on the site name, or an IP block.</p>
-          </li>
-          <li>
-            <h3><span class="sn">2</span> Turn on what it suggests</h3>
-            <p>Under the verdict are buttons for the right modules: zapret2 or the proxy for DPI, Xray or Tor for IP blocks.</p>
-          </li>
-          <li>
-            <h3><span class="sn">3</span> Browse</h3>
-            <p>Dots in the sidebar show what's running. Russian sites go direct in&nbsp;Xray and&nbsp;Tor.</p>
-          </li>
-        </ol>
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <caption class="visually-hidden">What the check shows, what is blocked and which module helps</caption>
+            <thead>
+              <tr><th>Symptom (Check)</th><th>What is blocked</th><th>Turn on</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>DNS ≠ DoT, 127.0.0.1 stub</td><td>DNS spoofing or interception of 8.8.8.8 / 1.1.1.1</td><td class="mods">DoH · local DoT/DoH resolver</td></tr>
+              <tr><td>TCP ok → RST or silence after ClientHello</td><td>DPI on the SNI</td><td class="mods">zapret2 · proxy: split, disorder, OOB</td></tr>
+              <tr><td>Drop on the server's reply</td><td>DPI on the certificate in the reply</td><td class="mods">zapret2 · small receive buffer (≈ --wssize)</td></tr>
+              <tr><td>TCP does not open to any address</td><td>IP block</td><td class="mods">Xray · Tor · your own Cloudflare Worker</td></tr>
+              <tr><td>TLS drops with any SNI or stalls after ~16–33&nbsp;KB</td><td>Destination network limit</td><td class="mods">Xray · Tor (splitting won't help)</td></tr>
+              <tr><td>Discord voice, QUIC, games fail</td><td>DPI on UDP</td><td class="mods">zapret2 · Xray in TUN mode</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -156,66 +170,135 @@
     <section class="section" id="modules" aria-labelledby="modules-title">
       <div class="wrap">
         <p class="kicker"><span>02</span> Modules</p>
-        <h2 id="modules-title">Eight modules, one <span class="redact r-scroll">window</span></h2>
-        <p class="sub">Each module handles its own kind of blocking. Not sure which one you need? Start with Check.</p>
+        <h2 id="modules-title">Eight modules. Each for its own kind of block</h2>
+        <p class="sub">They work together: the bypass proxy sends chosen domains into Xray or Tor, and zapret2 can sit on the addresses of Xray servers, Tor bridges and the Telegram Worker.</p>
 
-        <ul class="files">
-          <li class="file reveal"><p class="tab">Module 01</p><svg class="ci" aria-hidden="true"><use href="#i-check"/></svg><h3>Check</h3><p>Compares DNS with DoH, tries TCP and TLS to every address and tells you exactly what's blocked — and what will help.</p></li>
-          <li class="file reveal"><p class="tab">Module 02</p><svg class="ci" aria-hidden="true"><use href="#i-bolt"/></svg><h3>zapret2</h3><p>One-click DPI bypass via WinDivert, strategy tests for your sites and auto-tune. Works for every app, including games and Discord voice.</p></li>
-          <li class="file reveal"><p class="tab">Module 03</p><svg class="ci" aria-hidden="true"><use href="#i-split"/></svg><h3>Bypass proxy</h3><p>Splits the ClientHello so DPI can't see the site name. No admin rights, no driver.</p></li>
-          <li class="file reveal"><p class="tab">Module 04</p><svg class="ci" aria-hidden="true"><use href="#i-rocket"/></svg><h3>Xray</h3><p>Your own VLESS, VMess, Trojan and Shadowsocks servers and subscriptions. Russian sites go direct.</p></li>
-          <li class="file reveal"><p class="tab">Module 05</p><svg class="ci" aria-hidden="true"><use href="#i-onion"/></svg><h3>Tor</h3><p>For what's blocked by IP. Finds working bridges on its own and keeps Snowflake fresh.</p></li>
-          <li class="file reveal"><p class="tab">Module 06</p><svg class="ci" aria-hidden="true"><use href="#i-send"/></svg><h3>Telegram</h3><p>A proxy for Telegram Desktop over WebSocket, with Cloudflare or your own Worker as a fallback.</p></li>
-          <li class="file reveal"><p class="tab">Module 07</p><svg class="ci" aria-hidden="true"><use href="#i-globe"/></svg><h3>DNS &amp; DoH</h3><p>Switch DNS in two clicks, turn on DNS-over-HTTPS and check whether your ISP spoofs answers.</p></li>
-          <li class="file file-hot reveal"><p class="tab">Module 08 <span class="new">new</span></p><svg class="ci" aria-hidden="true"><use href="#i-bot"/></svg><h3>AI assistant</h3><p>An MCP server: Claude or Cursor checks the site and picks a strategy for you. If something breaks, it rolls back on its own.</p></li>
+        <ul class="mods-grid">
+          <li class="mod">
+            <p class="mod-head"><span>mod.01</span><span class="layer">diag</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-check"/></svg> Check</h3>
+              <p>System DNS against DoT, TCP and TLS to every address, where exactly the connection dies — the blockcheck method from zapret. A verdict and a button for the right module.</p>
+            </div>
+            <ul class="chips"><li>DNS vs DoT</li><li>TCP/TLS per-IP</li><li>SNI scanner</li><li>whitelists</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.02</span><span class="layer">WinDivert · admin</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg> zapret2</h3>
+              <p><code>winws2.exe</code> as a process or the <code>zapret</code> service, strategies straight from <code>general*.bat</code>. Strategy tests, Geneva-style mutation search. TCP and UDP for every program.</p>
+            </div>
+            <ul class="chips"><li>Flowseal + kinlay0</li><li>circular</li><li>Game Filter</li><li>IPSet</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.03</span><span class="layer">L7 · no admin</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-split"/></svg> Bypass proxy</h3>
+              <p>HTTP and SOCKS5 on one port. Splits the ClientHello: at the SNI, first byte, chunks, randomly or at positions in ByeDPI syntax. Auto mode remembers what works for each site.</p>
+            </div>
+            <ul class="chips"><li>records | tcp</li><li>disorder</li><li>OOB</li><li>0+sm 1:3:5 -10</li><li>DoH resolve</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.04</span><span class="layer">tunnel</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-rocket"/></svg> Xray</h3>
+              <p>Xray-core 26.11.9: your own servers and subscriptions (3x-ui, Marzban, Remnawave). geoip:ru and category-ru go direct. TUN mode on Wintun for the whole PC, UDP included.</p>
+            </div>
+            <ul class="chips"><li>VLESS · REALITY</li><li>xhttp</li><li>Trojan</li><li>SS</li><li>leastPing</li><li>:10820</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.05</span><span class="layer">tunnel</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-onion"/></svg> Tor</h3>
+              <p>Tor Expert Bundle 16.0.1 and lyrebird. Finds fresh bridges in the Tor Project API and collectors, cycles transports automatically, reaches bridges through the bypass proxy with splitting.</p>
+            </div>
+            <ul class="chips"><li>obfs4</li><li>webtunnel</li><li>snowflake</li><li>meek</li><li>SOCKS5 :9055</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.06</span><span class="layer">MTProto</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-send"/></svg> Telegram</h3>
+              <p>A local MTProto proxy for Telegram Desktop (a port of tg-ws-proxy): traffic goes over WebSocket to Telegram's web endpoints, with your own Cloudflare Worker or a CF proxy as the fallback.</p>
+            </div>
+            <ul class="chips"><li>obfuscated2</li><li>WSS</li><li>CF Worker</li><li>zapret2 on Worker</li></ul>
+          </li>
+          <li class="mod">
+            <p class="mod-head"><span>mod.07</span><span class="layer">DNS</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg> DNS and&nbsp;DoH</h3>
+              <p>Adapter DNS in two clicks, DoH via <code>netsh dns add encryption</code> on Windows&nbsp;11. On Windows&nbsp;10, a local resolver on <code>127.0.0.x:53</code> forwarding over DoT or DoH.</p>
+            </div>
+            <ul class="chips"><li>DoT</li><li>DoH</li><li>10 presets</li><li>hosts</li></ul>
+          </li>
+          <li class="mod mod-hot">
+            <p class="mod-head"><span>mod.08</span><span class="layer">MCP</span></p>
+            <div class="mod-body">
+              <h3><svg class="i" aria-hidden="true"><use href="#i-bot"/></svg> MCP server</h3>
+              <p>Claude, Cursor and other MCP clients run diagnostics and strategy search themselves. Changes are trials: without <code>confirm_changes</code> they roll back after 120&nbsp;s.</p>
+            </div>
+            <ul class="chips"><li>127.0.0.1:8899</li><li>Bearer</li><li>auto-rollback</li></ul>
+          </li>
         </ul>
       </div>
     </section>
 
-    <!-- ============ 03 · AI: terminal ============ -->
-    <section class="section ai" id="ai" aria-labelledby="ai-title">
+    <!-- ============ 03 · MCP ============ -->
+    <section class="section" id="ai" aria-labelledby="ai-title">
       <div class="wrap ai-grid">
         <div>
-          <p class="kicker"><span>03</span> For AI fans</p>
-          <h2 id="ai-title">Ask your assistant: “why won't <span class="redact r-scroll">Discord</span> load?”</h2>
+          <p class="kicker"><span>03</span> MCP</p>
+          <h2 id="ai-title">The assistant fixes the network — and rolls back if it broke it</h2>
           <p class="sub">
-            The built-in MCP server gives Claude, Cursor and other assistants real tools:
-            diagnostics, strategy search, and control over the proxy, Tor and Xray. It's off by default
-            and only listens on this computer.
+            The built-in MCP server (Streamable HTTP) is off by default, listens on loopback only and needs a token. Requests with a foreign <code>Origin</code> are rejected.
           </p>
           <ul class="ticks">
-            <li>AI can change settings only if you allow it.</li>
-            <li>Changes are on trial: without your confirmation everything reverts after 2&nbsp;minutes.</li>
-            <li>Ready-made scenarios: “site won't open”, “Discord voice”, “my VPN server is blocked”.</li>
+            <li>It can change settings only if you turn on “allow changes”.</li>
+            <li>Every change is a trial: no <code>confirm_changes</code> within 2 minutes and it is reverted, except what you changed by hand since.</li>
+            <li><code>get_status</code> reports conflicts: other DPI bypassers, VPN clients, an antivirus that may delete WinDivert.</li>
           </ul>
+          <div class="code">
+            <p class="code-name">.mcp.json · Claude Code</p>
+<pre><code>{
+  <span class="k">"mcpServers"</span>: {
+    <span class="k">"digital-bypass"</span>: {
+      <span class="k">"type"</span>: <span class="s">"http"</span>,
+      <span class="k">"url"</span>: <span class="s">"http://127.0.0.1:8899/mcp"</span>,
+      <span class="k">"headers"</span>: {
+        <span class="k">"Authorization"</span>: <span class="s">"Bearer &lt;token from Settings → MCP&gt;"</span>
+      }
+    }
+  }
+}</code></pre>
+          </div>
         </div>
         <div class="term" role="img" aria-label="Example: the assistant checks discord.com, finds a DPI block, picks a zapret2 strategy, checks again and confirms the change.">
-          <p class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>digital-bombyx/digital-bypass</span></p>
+          <p class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>mcp · digital-bypass</span></p>
           <ol class="term-lines" aria-hidden="true">
             <li class="t-user">› why won't discord load?</li>
             <li class="t-tool">● diagnose_site discord.com</li>
-            <li class="t-out">  DPI block on the site name</li>
+            <li class="t-out">  DNS ok · TCP ok · TLS: RST after ClientHello</li>
+            <li class="t-out">  → DPI block on the site name</li>
             <li class="t-tool">● find_zapret_strategy discord.com apply=true</li>
             <li class="t-out">  general (ALT4) — 4/4 checks</li>
             <li class="t-warn">  trial change · rollback in 2:00</li>
             <li class="t-tool">● diagnose_site discord.com</li>
-            <li class="t-out">  Opens</li>
+            <li class="t-out">  TLS ok · HTTP 200</li>
             <li class="t-tool">● confirm_changes</li>
-            <li class="t-ok">✓ Done: zapret2 on, strategy ALT4.</li>
+            <li class="t-ok">✓ zapret2 on, strategy ALT4</li>
           </ol>
         </div>
       </div>
     </section>
 
-    <!-- ============ 04 · Screenshots ============ -->
+    <!-- ============ 04 · Screens ============ -->
     <section class="section" id="shots" aria-labelledby="shots-title">
       <div class="wrap">
-        <p class="kicker"><span>04</span> Screenshots</p>
-        <h2 id="shots-title">What it looks like</h2>
+        <p class="kicker"><span>04</span> Screens</p>
+        <h2 id="shots-title">Interface</h2>
         <ul class="gallery">
           <li><a class="shot" href="../assets/shots/en/check.webp" data-caption="Check — why a site won't open"><img src="../assets/shots/en/check.webp" alt="Check tab: verdict “DPI block on the site name”" width="1375" height="950" loading="lazy"><span>01 · Check</span></a></li>
           <li><a class="shot" href="../assets/shots/en/zapret2.webp" data-caption="Zapret2 — one-click bypass"><img src="../assets/shots/en/zapret2.webp" alt="Zapret2 tab: bypass on" width="1375" height="950" loading="lazy"><span>02 · Zapret2</span></a></li>
-          <li><a class="shot" href="../assets/shots/en/tests.webp" data-caption="Tests — strategy search"><img src="../assets/shots/en/tests.webp" alt="zapret2 strategy tests with results" width="1375" height="950" loading="lazy"><span>03 · Tests</span></a></li>
+          <li><a class="shot" href="../assets/shots/en/tests.webp" data-caption="Tests — strategy search"><img src="../assets/shots/en/tests.webp" alt="zapret2 strategy test with results" width="1375" height="950" loading="lazy"><span>03 · Tests</span></a></li>
           <li><a class="shot" href="../assets/shots/en/proxy.webp" data-caption="Proxy — no admin rights"><img src="../assets/shots/en/proxy.webp" alt="Bypass proxy tab" width="1375" height="950" loading="lazy"><span>04 · Proxy</span></a></li>
           <li><a class="shot" href="../assets/shots/en/xray.webp" data-caption="Xray — your servers and subscriptions"><img src="../assets/shots/en/xray.webp" alt="Xray tab with a subscription" width="1375" height="950" loading="lazy"><span>05 · Xray</span></a></li>
           <li><a class="shot" href="../assets/shots/en/tor.webp" data-caption="Tor — bridges and routing"><img src="../assets/shots/en/tor.webp" alt="Tor tab: connected via bridges" width="1375" height="950" loading="lazy"><span>06 · Tor</span></a></li>
@@ -225,66 +308,97 @@
       </div>
     </section>
 
-
-    <!-- ============ FAQ ============ -->
-    <section class="section" id="faq" aria-labelledby="faq-title">
+    <!-- ============ 05 · Build and verify ============ -->
+    <section class="section" id="verify" aria-labelledby="verify-title">
       <div class="wrap">
-        <p class="kicker"><span>05</span> FAQ</p>
-        <h2 id="faq-title">FAQ</h2>
-        <div class="protocol">
-          <p class="proto-head" aria-hidden="true"><span>FAQ</span><span>5 questions</span></p>
-          <div class="faq">
-            <details name="faq">
-              <summary><time class="ts">00:00:14</time><span class="who">Question</span><span class="qt">Is this a VPN?</span><span class="bars" aria-hidden="true" style="--w1:72%;--w2:48%"></span></summary>
-              <div class="ans"><span class="who">Answer</span><p>Not quite. zapret2 and the bypass proxy don't route your traffic through someone else's server — they only keep DPI from learning which site you're visiting, so your speed doesn't drop. For IP blocks there's Xray with your own servers, and Tor.</p></div>
-            </details>
-            <details name="faq">
-              <summary><time class="ts">00:01:02</time><span class="who">Question</span><span class="qt">Does it need admin rights?</span><span class="bars" aria-hidden="true" style="--w1:64%;--w2:30%"></span></summary>
-              <div class="ans"><span class="who">Answer</span><p>For zapret2, DNS changes and hosts — yes: the WinDivert driver and system settings require them. The bypass proxy, Xray, Tor and the Telegram proxy work without them.</p></div>
-            </details>
-            <details name="faq">
-              <summary><time class="ts">00:02:37</time><span class="who">Question</span><span class="qt">Why does my antivirus complain?</span><span class="bars" aria-hidden="true" style="--w1:80%;--w2:55%"></span></summary>
-              <div class="ans"><span class="who">Answer</span><p>The app ships <code>winws2.exe</code>, the WinDivert driver, <code>tor.exe</code> and <code>xray.exe</code> — files like these often get flagged out of habit. Each one can be checked against its original source: links and checksums are in the README.</p></div>
-            </details>
-            <details name="faq">
-              <summary><time class="ts">00:04:10</time><span class="who">Question</span><span class="qt">Will it break banking sites?</span><span class="bars" aria-hidden="true" style="--w1:58%;--w2:40%"></span></summary>
-              <div class="ans"><span class="who">Answer</span><p>It shouldn't. In Xray and Tor, Russian sites go direct by default, and zapret2 and the proxy only touch the sites on their lists. If a site breaks, add it to the exclusions.</p></div>
-            </details>
-            <details name="faq">
-              <summary><time class="ts">00:05:48</time><span class="who">Question</span><span class="qt">How much does it cost?</span><span class="bars" aria-hidden="true" style="--w1:44%;--w2:0%"></span></summary>
-              <div class="ans"><span class="who">Answer</span><p>Nothing. No ads, no sign-up. Xray servers are your own or from a subscription you pick yourself.</p></div>
-            </details>
+        <p class="kicker"><span>05</span> Build</p>
+        <h2 id="verify-title">Don't take our word for it — <span class="mark">check the hash</span></h2>
+        <p class="sub">No third-party binaries live in the repository. Every build downloads them from their origins and checks a SHA-256 pinned in the code: on a mismatch the build fails. GitHub Actions builds releases from the public source.</p>
+        <div class="verify-grid">
+          <div class="tbl-wrap">
+            <table class="tbl">
+              <caption class="visually-hidden">Third-party components, their sources and how they are verified</caption>
+              <thead><tr><th>Component</th><th>Source</th><th>Verification</th></tr></thead>
+              <tbody>
+                <tr><td>winws2 + WinDivert</td><td>zapret-discord-youtube (Flowseal), built on bol-van/zapret2</td><td>pinned commit, file tree checked</td></tr>
+                <tr><td>xray.exe 26.11.9</td><td>XTLS/Xray-core releases</td><td>SHA-256, as in the release .dgst</td></tr>
+                <tr><td>wintun.dll</td><td>from the same Xray archive (WireGuard LLC, signed)</td><td>with the Xray archive</td></tr>
+                <tr><td>tor.exe + lyrebird 16.0.1</td><td>dist.torproject.org / archive.torproject.org</td><td>SHA-256, as in sha256sums-signed-build.txt</td></tr>
+                <tr><td>installer</td><td>GitHub Actions, release.yml</td><td>SHA-256 in the release and the .sha256 file</td></tr>
+              </tbody>
+            </table>
           </div>
-          <p class="proto-foot"><span>Didn't find an answer? <a href="https://github.com/digital-bombyx/digital-bypass/issues">Ask in&nbsp;GitHub Issues</a></span><span class="sign" aria-hidden="true">digital-bypass</span></p>
+          <div>
+            <div class="code">
+              <p class="code-name">PowerShell · verify</p>
+<pre><code>(Get-FileHash .\digital-bypass_x.y.z_x64-setup.exe `
+  -Algorithm SHA256).Hash</code></pre>
+            </div>
+            <div class="code">
+              <p class="code-name">PowerShell · build</p>
+<pre><code>npm install
+$env:ZAPRET_SRC = <span class="s">"D:\zapret-discord-youtube"</span>
+npm run tauri build
+<span class="c"># → src-tauri\target\release\bundle\nsis\</span></code></pre>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- ============ Closing ============ -->
-    <section class="section final" aria-labelledby="final-title">
+    <!-- ============ 06 · FAQ ============ -->
+    <section class="section" id="faq" aria-labelledby="faq-title">
       <div class="wrap">
-        <article class="closing">
-          <div class="closing-body">
-            <p class="closing-kicker">Download</p>
-            <h2 id="final-title">Free and open source</h2>
-            <dl class="fields">
-              <div><dt>System</dt><dd>Windows 10 and&nbsp;11, 64&#8209;bit</dd></div>
-              <div><dt>License</dt><dd>GPL-3.0</dd></div>
-              <div><dt>Verify</dt><dd>SHA-256 on&nbsp;the release page</dd></div>
-            </dl>
-          </div>
-          <div class="ticket">
-            <span class="stamp stamp-final" aria-hidden="true">Access granted</span>
-            <p class="ticket-label">Latest release · installer</p>
-            <a class="btn btn-primary" href="https://github.com/digital-bombyx/digital-bypass/releases/latest">
-              <svg class="i" aria-hidden="true"><use href="#i-download"/></svg> Download for Windows
-            </a>
-            <a class="btn btn-line" href="https://github.com/digital-bombyx/digital-bypass">
-              <svg class="i" aria-hidden="true"><use href="#i-github"/></svg> GitHub
-            </a>
-            <span class="barcode" aria-hidden="true"></span>
-          </div>
-        </article>
+        <p class="kicker"><span>06</span> FAQ</p>
+        <h2 id="faq-title">Questions</h2>
+        <div class="faq">
+          <details name="faq">
+            <summary>Is it a VPN?</summary>
+            <div class="ans"><p>Not quite. zapret2 and the bypass proxy don't route traffic through someone else's server — they only keep DPI from learning which site you're going to, so speed doesn't drop. For IP blocks there's Xray with your own servers, and Tor.</p></div>
+          </details>
+          <details name="faq">
+            <summary>What runs, and with which rights?</summary>
+            <div class="ans"><p>zapret2 is <code>winws2.exe</code> with the WinDivert driver, as a process or the <code>zapret</code> service; it needs admin rights. The bypass proxy and the MTProto proxy run inside the app and listen on <code>127.0.0.1</code>. Xray and Tor are separate <code>xray.exe</code> and <code>tor.exe</code>. With admin rights, everything they run lives in <code>%ProgramData%\digital-bypass</code>, which regular users can't write to.</p></div>
+          </details>
+          <details name="faq">
+            <summary>Why does my antivirus complain?</summary>
+            <div class="ans"><p>The app ships <code>winws2.exe</code>, the WinDivert driver, <code>tor.exe</code> and <code>xray.exe</code> — files like these are often flagged out of habit. You can check each against its origin using the table above.</p></div>
+          </details>
+          <details name="faq">
+            <summary>Will it break banking sites?</summary>
+            <div class="ans"><p>It shouldn't. In Xray and Tor, Russian sites go direct by default (geoip:ru, geosite:category-ru, .ru/.su/.рф), and zapret2 and the proxy only touch sites on their lists. If a site breaks, add it to the exclusions.</p></div>
+          </details>
+          <details name="faq">
+            <summary>Can it run next to another bypass tool?</summary>
+            <div class="ans"><p>Better not. WinDivert-based tools (GoodbyeDPI, other zapret builds) get in each other's way and can disable the driver service when they quit. Several TUN clients (Clash, sing-box, v2rayN) fight over routes. digital-bypass reports such conflicts in its status.</p></div>
+          </details>
+          <details name="faq">
+            <summary>How much does it cost, and is there telemetry?</summary>
+            <div class="ans"><p>It's free, with no ads, sign-up or telemetry. Servers for Xray are your own or from a subscription you choose.</p></div>
+          </details>
+        </div>
+        <p class="faq-more">No answer here? → <a href="https://github.com/digital-bombyx/digital-bypass/issues">GitHub Issues</a> · <a href="https://t.me/digital_bypass_chat">Telegram chat</a></p>
+      </div>
+    </section>
+
+    <!-- ============ Final ============ -->
+    <section class="section final" aria-labelledby="final-title">
+      <div class="wrap closing">
+        <div>
+          <h2 id="final-title">Download.<br>Check the hash.<br>Use it.</h2>
+          <p class="closing-meta">Windows 10/11 x64 · GPL-3.0 · SHA-256 on the release page</p>
+        </div>
+        <div class="closing-btns">
+          <a class="btn btn-ink" href="https://github.com/digital-bombyx/digital-bypass/releases/latest">
+            <svg class="i" aria-hidden="true"><use href="#i-download"/></svg> Latest release
+          </a>
+          <a class="btn" href="https://github.com/digital-bombyx/digital-bypass">
+            <svg class="i" aria-hidden="true"><use href="#i-github"/></svg> GitHub
+          </a>
+          <a class="btn" href="https://t.me/digital_bypass">
+            <svg class="i" aria-hidden="true"><use href="#i-send"/></svg> Telegram channel
+          </a>
+        </div>
       </div>
     </section>
   </main>
@@ -292,7 +406,7 @@
   <footer class="foot">
     <div class="wrap foot-row">
       <p>© digital-bombyx · <a href="https://github.com/digital-bombyx/digital-bypass/blob/main/LICENSE">GPL-3.0</a></p>
-      <p>Made with&nbsp;<a href="https://claude.com/claude-code">Claude Code</a></p>
+      <p>Made with <a href="https://claude.com/claude-code">Claude Code</a></p>
     </div>
   </footer>
 
