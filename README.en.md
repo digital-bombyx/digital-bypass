@@ -8,7 +8,10 @@
 
 One-click zapret2, a bypass proxy without admin rights, Xray with your own servers, Tor with a bridge finder, a Telegram proxy, DNS and DoH, a "why won't it open" check — and an MCP server so an AI assistant can find the cause and fix it.
 
-[Русский](README.md) · **English**
+<p align="center">
+  <a href="README.md"><img src="docs/images/lang/ru-inactive.svg" alt="Русский" height="32"></a>
+  <a href="#digital-bypass"><img src="docs/images/lang/en-active.svg" alt="English" height="32"></a>
+</p>
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-58a6ff?style=flat&labelColor=0f1216)
 ![Rust](https://img.shields.io/badge/Rust-Tauri%202-58a6ff?style=flat&labelColor=0f1216)

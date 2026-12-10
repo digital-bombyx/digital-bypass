@@ -8,7 +8,10 @@
 
 zapret2 в один клик, прокси-обходчик без прав администратора, Xray со своими серверами, Tor с поиском мостов, прокси для Telegram, DNS и DoH, проверка «почему не открывается» — и MCP-сервер, чтобы ИИ-ассистент сам нашёл причину и починил.
 
-**Русский** · [English](README.en.md)
+<p align="center">
+  <a href="#digital-bypass"><img src="docs/images/lang/ru-active.svg" alt="Русский" height="32"></a>
+  <a href="README.en.md"><img src="docs/images/lang/en-inactive.svg" alt="English" height="32"></a>
+</p>
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-58a6ff?style=flat&labelColor=0f1216)
 ![Rust](https://img.shields.io/badge/Rust-Tauri%202-58a6ff?style=flat&labelColor=0f1216)

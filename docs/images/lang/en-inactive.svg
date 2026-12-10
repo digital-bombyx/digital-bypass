@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="154" height="38" viewBox="0 0 154 38" role="img" aria-label="English">
+  <rect x="4" y="4" width="150" height="34" fill="#11141a"/>
+  <rect x="1" y="1" width="148" height="32" fill="#07080b" stroke="#2a3340" stroke-width="2"/>
+  <rect x="2" y="2" width="36" height="30" fill="#11141a"/>
+  <line x1="38" y1="1" x2="38" y2="33" stroke="#2a3340" stroke-width="2"/>
+  <text x="19.5" y="17.0" dy=".36em" text-anchor="middle" fill="#8c96a3" font-family="Cascadia Mono, Consolas, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing=".5">EN</text>
+  <text x="94.0" y="17.0" dy=".36em" text-anchor="middle" fill="#8c96a3" font-family="Segoe UI, -apple-system, Helvetica, Arial, sans-serif" font-size="15" font-weight="600">English</text>
+</svg>
