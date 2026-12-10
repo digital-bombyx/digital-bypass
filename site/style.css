@@ -76,6 +76,7 @@
   --shadow: 6px 6px 0 var(--ink);
   --shadow-sm: 4px 4px 0 var(--ink);
   --wrap: 92rem;
+  --ticker-h: 2.75rem;
   --gutter: clamp(1rem, 4vw, 3.5rem);
 
   --font: "Onest", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
@@ -413,6 +414,10 @@ pre {
 /* ---------- Первый экран ---------- */
 /* первый экран вместе с бегущей строкой помещается в окно: отступы и заголовок зависят от высоты */
 .hero {
+  display: grid;
+  align-content: center;
+  /* ровно до низа окна: минус шапка (4rem + рамка) и бегущая строка (её высота + рамка) */
+  min-height: calc(100svh - 4rem - var(--b) - var(--ticker-h) - var(--b));
   padding-block: clamp(1.25rem, 4vh, 3.5rem) clamp(1.5rem, 4.5vh, 4rem);
   border-bottom: var(--line);
 }
@@ -554,10 +559,12 @@ h1 {
   white-space: nowrap;
   p {
     display: inline-flex;
+    align-items: center;
+    height: var(--ticker-h);
     /* text-wrap: pretty у p сбрасывает white-space — возвращаем */
     white-space: nowrap;
     gap: 2.2rem;
-    padding: 0.8rem 0 0.8rem 2.2rem;
+    padding: 0 0 0 2.2rem;
   }
   p,
   span {
