@@ -55,21 +55,21 @@
 :root {
   color-scheme: dark;
 
-  /* тёмная бумага; --ink — цвет текста, рамок и теней */
-  --paper: #10100e;
-  --paper-2: #1c1c19;
-  --card: #171715;
-  --void: #050505;
-  --ink: #efebe0;
-  --ink-2: #d9d5ca;
-  --muted: #b2ac9e;
-  --faint: #8c877b;
-  --on: #0b0b0b; /* текст на кислотном и оранжевом */
-  --acid: #c6f432;
-  --hot: #ff5a1f;
-  --blue: #8b98ff;
-  --ok: #3fd46b;
-  --bad: #ff4a2e;
+  /* палитра приложения (src/app.css, тёмная тема); --ink — текст, рамки и тени */
+  --paper: #07080b;
+  --paper-2: #11141a;
+  --card: #0b0d11;
+  --void: #000000;
+  --ink: #eef2f6;
+  --ink-2: #d5dbe2;
+  --muted: #b2bbc6;
+  --faint: #8c96a3;
+  --on: #06121f; /* текст на акцентном и янтарном */
+  --accent: #58a6ff;
+  --hot: #d29922;
+  --blue: #a5cdff;
+  --ok: #3fb978;
+  --bad: #f47067;
 
   --b: 3px;
   --line: var(--b) solid var(--ink);
@@ -123,7 +123,7 @@ a {
   text-decoration-thickness: 2px;
   text-underline-offset: 3px;
   &:hover {
-    background: var(--acid);
+    background: var(--accent);
     color: var(--on);
   }
 }
@@ -134,21 +134,21 @@ a {
 }
 
 ::selection {
-  background: var(--acid);
+  background: var(--accent);
   color: var(--on);
 }
 
-/* Светлые «островки» (кислотный финал, карточка MCP): внутри них прежняя светлая палитра. */
+/* Светлые «островки» (акцентный финал, карточка MCP): внутри них прежняя светлая палитра. */
 .final,
 .mod-hot {
-  --ink: #0b0b0b;
-  --ink-2: #1c1c1c;
-  --paper: #f1eee6;
-  --paper-2: #e7e3d8;
-  --card: #fbfaf6;
-  --line: var(--b) solid #0b0b0b;
-  --shadow: 6px 6px 0 #0b0b0b;
-  --shadow-sm: 4px 4px 0 #0b0b0b;
+  --ink: #06121f;
+  --ink-2: #0d2238;
+  --paper: #eef1f4;
+  --paper-2: #e2e6eb;
+  --card: #f6f8fa;
+  --line: var(--b) solid #06121f;
+  --shadow: 6px 6px 0 #06121f;
+  --shadow-sm: 4px 4px 0 #06121f;
   color: var(--ink);
 }
 
@@ -201,7 +201,7 @@ pre {
   top: -4rem;
   z-index: 100;
   padding: 0.6rem 1rem;
-  background: var(--acid);
+  background: var(--accent);
   color: var(--on);
   border: var(--line);
   font: 700 0.85rem var(--mono);
@@ -255,15 +255,15 @@ pre {
   }
 }
 .btn-primary {
-  background: var(--acid);
+  background: var(--accent);
   color: var(--on);
   &:hover {
-    background: var(--acid);
+    background: var(--accent);
   }
 }
 .btn-ink {
   background: var(--void);
-  color: var(--acid);
+  color: var(--accent);
   box-shadow: 4px 4px 0 var(--hot);
   &:hover {
     background: var(--void);
@@ -354,7 +354,7 @@ pre {
   letter-spacing: 0.06em;
   span {
     padding: 0.3rem 0.55rem;
-    background: var(--acid);
+    background: var(--accent);
     color: var(--on);
   }
 }
@@ -365,7 +365,7 @@ pre {
   color: var(--muted);
 }
 .mark {
-  background: var(--acid);
+  background: var(--accent);
   color: var(--on);
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
@@ -408,7 +408,7 @@ pre {
   border: 2px solid var(--ink);
   font: 500 0.78rem var(--mono);
   b {
-    color: var(--acid);
+    color: var(--accent);
     font-weight: 700;
   }
 }
@@ -506,7 +506,7 @@ h1 {
     bottom: -1.2rem;
     padding: 0.55rem 0.75rem;
     border: var(--line);
-    background: var(--acid);
+    background: var(--accent);
     color: var(--on);
     font: 600 0.72rem/1.5 var(--mono);
     rotate: -2deg;
@@ -519,7 +519,7 @@ h1 {
   overflow: hidden;
   border-bottom: var(--line);
   background: var(--void);
-  color: var(--acid);
+  color: var(--accent);
   font: 700 0.82rem var(--mono);
   text-transform: uppercase;
   white-space: nowrap;
@@ -619,7 +619,7 @@ h1 {
   right: 0;
 }
 .lane-pass .node-site {
-  background: var(--acid);
+  background: var(--accent);
   color: var(--on);
 }
 .pkt {
@@ -630,7 +630,7 @@ h1 {
   border: 2px solid var(--ink);
   font: 700 0.74rem var(--mono);
   white-space: nowrap;
-  background: var(--acid);
+  background: var(--accent);
   color: var(--on);
 }
 .pkt-whole {
@@ -680,12 +680,12 @@ h1 {
 @keyframes pkt-block {
   0% {
     translate: 0 0;
-    background: var(--acid);
+    background: var(--accent);
     opacity: 1;
   }
   38% {
     translate: calc(50cqi - 100% - 1.2rem) 0;
-    background: var(--acid);
+    background: var(--accent);
   }
   42%,
   46%,
@@ -773,20 +773,20 @@ h1 {
   padding: 1rem 1.1rem;
   border: var(--line);
   background: var(--void);
-  color: #bdb9ad;
+  color: #b2bbc6;
   font: 0.72rem/1.75 var(--mono);
   overflow-x: auto;
   white-space: pre;
   box-shadow: 6px 6px 0 var(--hot);
   .c {
-    color: #8a877e;
+    color: #6e7886;
   }
   .sni {
     background: var(--hot);
     color: var(--on);
   }
   .cut {
-    color: var(--acid);
+    color: var(--accent);
     font-weight: 700;
   }
 }
@@ -817,7 +817,7 @@ h1 {
   }
   thead th {
     background: var(--void);
-    color: var(--acid);
+    color: var(--accent);
     font: 700 0.72rem var(--mono);
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -826,7 +826,7 @@ h1 {
     border-bottom: 0;
   }
   tbody tr:hover {
-    background: oklch(93% 0.18 120 / 0.08);
+    background: rgb(88 166 255 / 0.08);
   }
   td:first-child {
     font: 700 0.86rem var(--mono);
@@ -882,7 +882,7 @@ h1 {
   text-transform: uppercase;
   .layer {
     padding: 0.1rem 0.35rem;
-    background: var(--acid);
+    background: var(--accent);
     color: var(--on);
   }
 }
@@ -917,11 +917,11 @@ h1 {
   }
 }
 .mod-hot {
-  background: var(--acid);
+  background: var(--accent);
   box-shadow: 6px 6px 0 var(--hot);
   .mod-head {
     background: var(--ink);
-    color: var(--acid);
+    color: var(--accent);
     .layer {
       background: var(--hot);
       color: var(--on);
@@ -992,8 +992,8 @@ h1 {
 .term {
   border: var(--line);
   background: var(--void);
-  color: #e9e6dc;
-  box-shadow: 10px 10px 0 var(--acid), 10px 10px 0 3px var(--ink);
+  color: #eef2f6;
+  box-shadow: 10px 10px 0 var(--accent), 10px 10px 0 3px var(--ink);
 }
 .term-bar {
   display: flex;
@@ -1001,13 +1001,13 @@ h1 {
   gap: 0.4rem;
   margin: 0;
   padding: 0.55rem 0.8rem;
-  border-bottom: 3px solid var(--acid);
+  border-bottom: 3px solid var(--accent);
   font: 700 0.72rem var(--mono);
-  color: var(--acid);
+  color: var(--accent);
   i {
     width: 0.7rem;
     height: 0.7rem;
-    border: 2px solid var(--acid);
+    border: 2px solid var(--accent);
   }
   span {
     margin-inline-start: 0.5rem;
@@ -1028,17 +1028,17 @@ h1 {
   font-weight: 700;
 }
 .t-tool {
-  color: var(--acid);
+  color: var(--accent);
 }
 .t-out {
-  color: #a9a598;
+  color: #8c96a3;
 }
 .t-warn {
   color: var(--hot);
 }
 .t-ok {
   color: var(--on);
-  background: var(--acid);
+  background: var(--accent);
   font-weight: 700;
   width: fit-content;
 }
@@ -1091,7 +1091,7 @@ h1 {
     text-transform: uppercase;
   }
   &:hover {
-    background: var(--acid);
+    background: var(--accent);
     color: var(--on);
     translate: -3px -3px;
     box-shadow: 9px 9px 0 var(--ink);
@@ -1126,7 +1126,7 @@ h1 {
     &[open] {
       box-shadow: var(--shadow);
       summary {
-        background: var(--acid);
+        background: var(--accent);
         color: var(--on);
         border-bottom: var(--line);
       }
@@ -1167,7 +1167,7 @@ h1 {
 
 /* ---------- Финал ---------- */
 .final {
-  background: var(--acid);
+  background: var(--accent);
 }
 .closing {
   display: grid;
@@ -1215,7 +1215,7 @@ h1 {
   border: var(--line);
   background: var(--card);
   color: var(--ink);
-  box-shadow: 12px 12px 0 var(--acid);
+  box-shadow: 12px 12px 0 var(--accent);
   &::backdrop {
     background: oklch(0% 0 0 / 0.85);
   }
@@ -1233,7 +1233,7 @@ h1 {
   width: 2.4rem;
   height: 2.4rem;
   border: var(--line);
-  background: var(--acid);
+  background: var(--accent);
   color: var(--on);
   font: 800 1rem var(--mono);
   cursor: pointer;
