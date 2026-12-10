@@ -186,6 +186,11 @@ pre {
   white-space: nowrap;
 }
 
+/* img, svg { display: block } иначе перебивает атрибут hidden (спрайт иконок) */
+[hidden] {
+  display: none !important;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
